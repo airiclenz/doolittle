@@ -1,9 +1,11 @@
 ---
 title: Set up the Go module and the README
-status: open
+status: done
 type: task
 priority: 1
 created: 2026-12-10T12:20:36Z
+closed: 2026-12-10T17:42:05Z
+reason: go.mod created with module path github.com/airiclenz/doolittle (go 1.26); provisional like the repository name, so a rename touches go.mod, imports and the remote only. README.md already drafted.
 ---
 
 The repository has a LICENSE (MIT, from the GitHub repository) but no Go module and
