@@ -46,3 +46,35 @@ difference.
 - Autonomy modes: Plan, Ask-Before, Allow-Edits, Auto.
 - Supports MCP as a client, skills, sessions and parallel sub-agents.
 - It does not serve an HTTP API of its own.
+- Verified 2026-12-10 against the apogee source (`git describe`: v0.38.1-13-gfb98ab1bd),
+  `apogee.go` and `internal/domain/config.go`. The README matches; what it does not say:
+  - **Importable.** The root package `github.com/airiclenz/apogee` is a public facade of type
+    aliases over `internal/`. v0.x carries no stability promise, so pin a version.
+  - **Lifecycle.** `apogee.New(cfg)` (or `Resume(cfg, snap)`), then `Submit(UserInput)` and
+    `Step(ctx)` / `Run(ctx)`; `Snapshot()` returns a serialisable `Session`; `Close()`.
+    `SetMode` and `SwapTools` change a live Agent.
+  - **Custom tools.** Implement `apogee.Tool` (`Name`, `Description`, `Schema` as JSON
+    schema, `Execute(ctx, ToolCall) (ToolResult, error)`); optional `ReadOnly() bool`. Put
+    them in `apogee.NewToolRegistry()` and set `Config.Tools`.
+  - **No built-in tools.** An injected `Config.Tools` is used verbatim: the engine adds no
+    shell, file or network tool and no model roster changes it. Built-in tools are only
+    added when `Config.Tools` is nil and `Config.WorkspaceDir` is set; with neither, the
+    Agent has no tools. `ask_user` and `present_document` appear only with an `Asker` or
+    `Presenter`. The built-in tool constructors are internal, so an embedder gets either
+    the whole default set (trimmed by `DisabledTools` / `EnabledTools`) or only its own.
+  - **Autonomy and custom tools.** A write-capable custom tool is gated through
+    `Config.Approver` in Ask-Before, Allow-Edits and Auto (Allow-Edits auto-approves only
+    apogee's own workspace writes); a tool declaring `ReadOnly()` runs without asking from
+    Ask-Before up, and is the only kind Plan mode runs. With no Approver a gated call is
+    refused. Auto needs a non-nil `Config.Confiner`, else `New` fails with
+    `ErrAutoUnavailable`; only Auto with `Unconfined: true` runs a custom write tool unasked.
+    This fits "the AI proposes, you decide": the Approver is where a proposal reaches the user.
+  - **Streaming.** `Config.Events` (required) is an `EventSink` with one method
+    `Emit(Event)`; `TokenEvent.Text` carries the answer as it streams, beside
+    `ReasoningEvent`, `ToolCallEvent`, `ToolResultEvent`, `ApprovalEvent` and more. The set
+    is sealed and open-ended (new variants are minor releases). `apogee.NewEventLines`
+    writes the same stream as versioned JSON lines.
+  - **Upstream.** `Config.Endpoint`, `Model` and `APIKey` name an OpenAI-compatible server.
+  - **Limits for an embedder.** The scripted test model (`internal/stubllm`) is internal, so
+    this project's tests need a fake OpenAI-compatible server of their own. `WithUndoJournal`
+    takes an internal type, so an embedder can only use the in-memory undo journal.
