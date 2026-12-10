@@ -15,3 +15,4 @@ works without the AI (Note `d10-works-without-ai`).
 ## Log
 
 - 2026-12-10 Eric Esins: Waits for capcom Issues public-write-api, explicit-log-author and concurrent-api-use (Note d17-capcom-public-api).
+- 2026-12-10 Airic Lenz: Note task-model: the hub generates task ids (first three title words + numeric suffix; a suffix counts as one of capcom's 4 words) and writes a fixed close reason, since capcom requires one.

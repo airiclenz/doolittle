@@ -14,3 +14,4 @@ belongs in the capcom repository: confirm with the owner before filing it there.
 ## Log
 
 - 2026-12-10 Eric Esins: Q4 decided (Note d18-time-fields-ext): the fields go in capcom's extension key. Waits for capcom Issue extension-field.
+- 2026-12-10 Airic Lenz: Note task-model proposes the formats: due/start as ISO 8601 date or RFC 3339 date-time, recur as an RFC 5545 RRULE; names due, start, recur inside the extension key. Confirm here.
