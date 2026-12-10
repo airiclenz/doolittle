@@ -29,9 +29,21 @@ difference.
   (`GIT_AUTHOR_NAME`, `git config user.name`, `USER`), not to a caller-chosen actor.
 - Ids are chosen by the author, never generated: a kebab slug of 1 to 4 words, at most 40
   characters, unique across the tree, closed Issues included.
-- A quick test on 2026-12-10 in a throwaway git repository with no code: `capcom init`
-  created only `.capcom/config.yaml`, and `capcom create` and `capcom check` worked with no
-  AGENTS.md. Not yet the full check of `verify-capcom-noncode-repo`.
+- Verified 2026-12-10 with capcom 0.18.0 in a throwaway git repository holding no code
+  (`verify-capcom-noncode-repo`): capcom works there with no limits found.
+  - `capcom init` creates only `.capcom/config.yaml` and the empty `issues/` and
+    `knowledge/` directories. No AGENTS.md, agent hook or code layout is needed: create,
+    nested children, log, close, Notes, ready, check and prime all worked without them.
+  - The SQLite index is kept in `.git/capcom/index.db`, so nothing needs a `.gitignore`.
+  - `capcom init --merge-driver` writes `.gitattributes` for the issue files, but git only
+    uses the driver once `merge.capcom-log.name` and `merge.capcom-log.driver` are set in the
+    clone's git config, which is not versioned: every clone (each device) must set them.
+    With them set, Log entries added on two branches merged cleanly. A real header conflict
+    (both sides changing `priority`) still stops the merge with conflict markers, and
+    `capcom check` reports the markers.
+  - `capcom agents` creates AGENTS.md with a block for coding agents; a data repository
+    does not need it. The hooks (`--claude-hooks` and the others) are only for agent CLIs.
+  - The default `plans:` directories (`docs/plans`) need not exist.
 - Verified 2026-12-10 with capcom 0.18.0: `capcom init` creates the store;
   `--claude-hooks`, `--codex-hooks`, `--apogee-hooks`, `--copilot-hooks` and
   `--merge-driver` add agent hooks and the issue-log merge driver; `capcom agents` writes
