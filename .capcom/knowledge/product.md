@@ -14,7 +14,8 @@ The owner's own setup is a personal data store and a personal AI server, reached
 devices over Tailscale (a working thesis, see `d3-remote-via-tailscale`).
 
 Status (2026-12-10): design in progress. The first design session produced a project brief
-(`docs/PROJECT_BRIEF.md`); its content now lives in these Notes and in the Issues. The name
+(`docs/PROJECT_BRIEF.md`, removed in favour of these Notes and the Issues; it is still in the
+git history). The name
 is provisional: see `product-name`.
 
 Children: the requirements, the undecided scope boundaries, the two building blocks and the
