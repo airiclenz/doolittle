@@ -110,6 +110,12 @@ this Note when a check finds a difference.
     is sealed and open-ended (new variants are minor releases). `apogee.NewEventLines`
     writes the same stream as versioned JSON lines.
   - **Upstream.** `Config.Endpoint`, `Model` and `APIKey` name an OpenAI-compatible server.
+  - **One AI session at a time.** Stated by the owner on 2026-12-10, answering
+    `verify-apogee-concurrent-sessions`: the owner's local model server serves one session at
+    a time, so the hub gets no parallel AI work, whatever the engine allows. The hub runs one
+    apogee session at a time and queues the rest: a client's request waits behind a
+    scheduler run such as the daily plan, or the reverse. Whether the engine itself can run
+    several Agents in one process was not tested, since this server could not use it.
   - **Limits for an embedder.** The scripted test model (`internal/stubllm`) is internal, so
     this project's tests need a fake OpenAI-compatible server of their own. `WithUndoJournal`
     takes an internal type, so an embedder can only use the in-memory undo journal.
