@@ -12,3 +12,8 @@ and Tailscale membership is the authentication.
 - If `q18-remote-access` moves away from a private network, the hub needs authentication of
   its own (for example a per-device token). Do not build anything that assumes the network
   is the only gate.
+
+
+Q15 is decided (`d19-spaces-single-user`): no accounts in the first version. Besides the actor,
+every operation also names a space. A second person would come in as a person behind each
+device's credential, with access to some spaces.

@@ -1,10 +1,12 @@
 ---
 title: "Q7: which machine hosts the hub and the data repository?"
-status: parked
+status: done
 type: task
 priority: 2
 labels: [decision-needed, deployment]
 created: 2026-12-10T12:20:36Z
+closed: 2026-12-10T22:49:23Z
+reason: "Decided 2026-12-10: small always-on Linux box separate from the model server, systemd unit in v1; see Note d22-hub-host-machine"
 ---
 
 ## Why

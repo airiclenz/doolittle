@@ -7,3 +7,7 @@ labels: [ai]
 deps: [ai-proposal-format]
 created: 2026-12-10T12:20:36Z
 ---
+
+## Log
+
+- 2026-12-10 Airic Lenz: Q11 (Note d21-assistant-model-latency): capture saves raw text to inbox at once (<300 ms); the parse arrives later as a proposal, effort low by default.

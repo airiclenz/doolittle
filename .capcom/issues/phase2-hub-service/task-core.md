@@ -18,3 +18,4 @@ works without the AI (Note `d10-works-without-ai`).
 - 2026-12-10 Airic Lenz: Note task-model: the hub generates task ids (first three title words + numeric suffix; a suffix counts as one of capcom's 4 words) and writes a fixed close reason, since capcom requires one.
 - 2026-12-10 Airic Lenz: capcom's store package is delivered (commit 95f4bf2, not yet tagged): public-write-api, explicit-log-author and concurrent-api-use are closed. Still to choose: pin a tagged release or that commit. See Notes d17-capcom-public-api and building-blocks.
 - 2026-12-10 Airic Lenz: Owner decided 2026-12-10: wait for capcom's next tagged release (after 0.18.0) and pin it; do not pin commit 95f4bf2.
+- 2026-12-10 Airic Lenz: Q13 decided (Note d23-concurrent-edits): the operation layer does per-field compare-and-set over the store's etag, re-reading on ConflictError.

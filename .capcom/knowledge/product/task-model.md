@@ -15,9 +15,9 @@ row. Checked against capcom 0.18.0 (`docs/site/reference/file-format.md` and
 | id | the Issue id (file name) | See "Ids" below. Internal; the UI shows the title. |
 | title | header `title` | Required. Editing it never changes the id. |
 | notes | the Issue body (markdown) | Free text. capcom's `## Why` and `## Acceptance` sections are not used. |
-| status | header `status` | Statuses come from the data repository's `config.yaml`; behaviour reads only the category (`todo`, `doing`, `waiting`, `done`, `dropped`). Start with capcom's default set. Inbox and someday are Q8's (`q8-personal-concepts-mapping`). |
+| status | header `status` | Statuses come from the data repository's `config.yaml`; behaviour reads only the category (`todo`, `doing`, `waiting`, `done`, `dropped`). The set and the meaning of inbox and someday are `d20-personal-concepts-mapping`'s. |
 | priority | header `priority` | 0 (most urgent) to 4, default 2. The words the UI shows for each level are the frontend's choice. |
-| labels | header `labels` | Free tags. Q8 may reserve some, for example for areas. |
+| labels | header `labels` | Free tags. `project` is reserved (`d20-personal-concepts-mapping`). |
 | due date | `ext.due` | This project's field (`d18-time-fields-ext`). |
 | start date | `ext.start` | As due date. |
 | recurrence | `ext.recur` | As due date; its meaning is `implement-recurrence`'s. |
@@ -43,11 +43,11 @@ date (`2026-12-24`) or an RFC 3339 date-time with offset when a time of day matt
   `CloseIssue` write no Log entry and take no author: who made those changes is recorded only
   in the hub's git commit, or in a Log entry the hub adds itself.
 - The etag: every store write but `Create` takes it as if-match and fails with a
-  `*ConflictError` when the task changed meanwhile; how clients use it is Q13's
-  (`q13-concurrent-edits`).
+  `*ConflictError` when the task changed meanwhile; the hub uses it under a per-field check
+  (`d23-concurrent-edits`).
 
-Not used: `type` (always the default), `plan`, `related`, `standing`. Q8 may give
-`standing` or `related` a meaning (for example a project that only groups tasks).
+`standing` marks an area or the `inbox` (`d20-personal-concepts-mapping`). Not used:
+`type` (always the default), `plan`, `related`.
 
 ## Ids
 

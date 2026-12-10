@@ -20,4 +20,4 @@ starting position that the owner expects to discuss and change.
 
 Most likely to change: `d3-remote-via-tailscale` and `d7-tailnet-no-accounts` depend on how
 remote access is solved (`q18-remote-access`); `d7-tailnet-no-accounts` and
-`d11-task-tools-only` depend on the undecided scope (`q15` to `q17`).
+`d11-task-tools-only` depend on the undecided scope (`q16` and `q17`; `q15` is decided in `d19-spaces-single-user`).
