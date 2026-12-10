@@ -16,3 +16,4 @@ belongs in the capcom repository: confirm with the owner before filing it there.
 - 2026-12-10 Eric Esins: Q4 decided (Note d18-time-fields-ext): the fields go in capcom's extension key. Waits for capcom Issue extension-field.
 - 2026-12-10 Airic Lenz: Note task-model proposes the formats: due/start as ISO 8601 date or RFC 3339 date-time, recur as an RFC 5545 RRULE; names due, start, recur inside the extension key. Confirm here.
 - 2026-12-10 Airic Lenz: capcom extension-field is delivered: header key ext, string values only, store format 8 (commit 95f4bf2, not yet tagged). See Notes d18-time-fields-ext and task-model.
+- 2026-12-10 Airic Lenz: Owner decided 2026-12-10: wait for capcom's next tagged release (after 0.18.0) and pin it; do not pin commit 95f4bf2.

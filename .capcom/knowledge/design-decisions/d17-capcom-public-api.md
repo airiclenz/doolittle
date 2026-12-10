@@ -18,6 +18,8 @@ Delivered 2026-12-10: all of that work is closed, at capcom commit `95f4bf2`, wh
 tagged release holds yet. The package is `github.com/airiclenz/capcom/store`, marked
 experimental until a v1, with every breaking change listed in capcom's CHANGELOG under
 "Go API (breaking):". What it offers is in Note `building-blocks`. Pin a capcom version in
-`go.mod` and read that CHANGELOG entry before raising it.
+`go.mod` and read that CHANGELOG entry before raising it. The owner decided on 2026-12-10 to
+pin a tagged release, not a commit: doolittle adds capcom to `go.mod` only once the release
+after 0.18.0 is tagged.
 
 Do not build a CLI wrapper, not even as a stop-gap.
