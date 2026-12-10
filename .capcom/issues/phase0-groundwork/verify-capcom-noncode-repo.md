@@ -12,3 +12,7 @@ The personal data repository (Note `d14-personal-data-repo`) holds only tasks an
 ## Acceptance
 
 - The result is recorded in the Note `building-blocks`, with any limits named.
+
+## Log
+
+- 2026-12-10 Eric Esins: Quick throwaway test passed: init created only .capcom/config.yaml; create and check worked with no AGENTS.md. Still to check: hooks, capcom agents, prime and the merge driver in such a repo.

@@ -1,10 +1,12 @@
 ---
 title: "Spike: import capcom's Go packages and read and write an issue"
-status: open
+status: done
 type: task
 priority: 1
 labels: [spike, capcom]
 created: 2026-12-10T12:20:36Z
+closed: 2026-12-10T12:34:22Z
+reason: "Answered without a spike: every capcom package is under internal/ and cannot be imported (Note building-blocks). Superseded by capcom's public API work (Note d17-capcom-public-api)."
 ---
 
 Write a small Go program outside this module's production code that imports capcom's

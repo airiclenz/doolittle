@@ -3,7 +3,8 @@ title: "D6: embed capcom and apogee as Go packages; do not shell out"
 labels: [decision, working-assumption]
 ---
 
-Working assumption. Import the apogee engine and capcom packages directly. Calling the
-capcom CLI with `--json` is the fallback if its packages are not importable.
-Open: `q5-capcom-go-packages` (answered by `spike-capcom-import`) and
-`q6-apogee-embedding` (answered by `spike-apogee-embed`).
+Working assumption for apogee. Import the apogee engine directly; this stays open
+until `spike-apogee-embed` answers `q6-apogee-embedding`.
+
+For capcom this is now decided: see `d17-capcom-public-api`. capcom gains a public Go API, and
+the CLI with `--json` is not used as a fallback.

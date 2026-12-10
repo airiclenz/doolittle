@@ -1,10 +1,12 @@
 ---
 title: Verify the fields of capcom's issue header, and whether any time fields exist
-status: open
+status: done
 type: task
 priority: 1
 labels: [verify, capcom]
 created: 2026-12-10T12:20:36Z
+closed: 2026-12-10T12:34:22Z
+reason: Header keys checked against capcom 0.18.0 source and the file-format reference; listed in the Note building-blocks. No due, start or recurrence fields exist.
 ---
 
 The brief read capcom's issue header from the README and found no time fields

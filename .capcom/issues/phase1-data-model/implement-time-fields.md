@@ -10,3 +10,7 @@ created: 2026-12-10T12:20:36Z
 
 Due date, start date and recurrence. If Q4 puts them in capcom's core, this work
 belongs in the capcom repository: confirm with the owner before filing it there.
+
+## Log
+
+- 2026-12-10 Eric Esins: Q4 decided (Note d18-time-fields-ext): the fields go in capcom's extension key. Waits for capcom Issue extension-field.
