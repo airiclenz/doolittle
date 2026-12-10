@@ -1,11 +1,13 @@
 ---
 title: "Q6: can the apogee engine be embedded with a custom tool set and no shell or file tools?"
-status: parked
+status: done
 type: task
 priority: 1
 labels: [decision-needed, apogee]
 deps: [spike-apogee-embed]
 created: 2026-12-10T12:20:36Z
+closed: 2026-12-10T17:50:02Z
+reason: Answered yes by spike-apogee-embed; owner confirmed D6 and D11 on 2026-12-10 (Notes d6-embed-not-shell, d11-task-tools-only).
 ---
 
 Answered by `spike-apogee-embed`.
