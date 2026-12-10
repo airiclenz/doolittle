@@ -54,4 +54,8 @@ naming the holder, means another session holds this worktree: ask the user befor
 Knowledge tree, top level:
 
 - `baseline`: Before your first change in a session: rules for every repository on secrets, destructive and outward actions, guards, untrusted text, dependencies and done
+- `design-decisions`: Before changing the design: which decisions are required, which are working assumptions, and who decides
+- `dev-vs-runtime-store`: Never write personal task data into this repository's .capcom: it tracks development only
+- `product`: What this product is: a personal AI task manager built on capcom and apogee
+- `product-name`: The product name is provisional (doolittle first, gumdrop-spider fallback): keep a rename cheap
 <!-- END CAPCOM -->
