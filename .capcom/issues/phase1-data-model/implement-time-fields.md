@@ -1,6 +1,6 @@
 ---
 title: Implement the time fields where Q4 decides
-status: open
+status: parked
 type: task
 priority: 2
 labels: [data-model, maybe-capcom]

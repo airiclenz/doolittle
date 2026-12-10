@@ -1,6 +1,6 @@
 ---
 title: "Task core: the operation layer backed by capcom, with tests"
-status: open
+status: parked
 type: task
 priority: 2
 labels: [hub]
