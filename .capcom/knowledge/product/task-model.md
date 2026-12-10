@@ -5,7 +5,7 @@ labels: [product, data-model, working-assumption]
 
 Working assumption, drafted 2026-12-10 for Issue `define-task-model`; the owner may change any
 row. Checked against capcom 0.18.0 (`docs/site/reference/file-format.md` and
-`capcom <cmd> --help`). A task is one capcom Issue in the personal data repository
+`capcom <cmd> --help`) and, for `ext` and the `store` package, capcom commit `95f4bf2`. A task is one capcom Issue in the personal data repository
 (`d14-personal-data-repo`), never in this repository (`dev-vs-runtime-store`).
 
 ## The fields
@@ -18,14 +18,16 @@ row. Checked against capcom 0.18.0 (`docs/site/reference/file-format.md` and
 | status | header `status` | Statuses come from the data repository's `config.yaml`; behaviour reads only the category (`todo`, `doing`, `waiting`, `done`, `dropped`). Start with capcom's default set. Inbox and someday are Q8's (`q8-personal-concepts-mapping`). |
 | priority | header `priority` | 0 (most urgent) to 4, default 2. The words the UI shows for each level are the frontend's choice. |
 | labels | header `labels` | Free tags. Q8 may reserve some, for example for areas. |
-| due date | extension key, `due` | This project's field (`d18-time-fields-ext`). |
-| start date | extension key, `start` | As due date. |
-| recurrence | extension key, `recur` | As due date; its meaning is `implement-recurrence`'s. |
-| parent | directory nesting | Moving a task under another is `capcom mv --parent`; its children move with it. |
+| due date | `ext.due` | This project's field (`d18-time-fields-ext`). |
+| start date | `ext.start` | As due date. |
+| recurrence | `ext.recur` | As due date; its meaning is `implement-recurrence`'s. |
+| parent | directory nesting | Moving a task under another is the store's `Move` (`capcom mv --parent`); its children move with it. |
 | dependencies | header `deps` | A task is ready when every dependency is closed. |
 
-The extension key's name and the values it allows are capcom's to decide (capcom Issue
-`extension-field`); `due`, `start` and `recur` are this project's names inside it.
+capcom's `ext` map holds strings only and never reads them (limits in Note
+`building-blocks`), so the hub parses and validates these values itself. `due`, `start` and
+`recur` are this project's key names; tested in a throwaway store, capcom writes
+`ext: {due: 2026-12-24, recur: FREQ=WEEKLY;BYDAY=MO}` back unchanged.
 Proposed formats, to confirm in `implement-time-fields`: `due` and `start` as an ISO 8601
 date (`2026-12-24`) or an RFC 3339 date-time with offset when a time of day matters;
 `recur` as an RFC 5545 RRULE string (`FREQ=WEEKLY;BYDAY=MO`).
@@ -33,12 +35,16 @@ date (`2026-12-24`) or an RFC 3339 date-time with offset when a time of day matt
 ## capcom fields the model reads but does not edit
 
 - `created`, `closed`: set by capcom. `closed` is the completion time.
-- `reason`: capcom requires one on every close. Completing a task from the UI writes a fixed
+- `reason`: capcom requires one on every close (the store refuses a blank one). Completing a task from the UI writes a fixed
   reason ("Completed"); a dropped task may carry the user's text.
 - `aliases`: former ids, so old links from Notes or the AI still resolve.
-- The Log: the task's history. Entries are attributed to the git author until capcom
-  Issue `explicit-log-author` lands (`d7-tailnet-no-accounts` wants the actor explicit).
-- The etag: available for conflict checks; how it is used is Q13's (`q13-concurrent-edits`).
+- The Log: the task's history. The store's `AppendLog` and `Reopen` take the author of the
+  entry, so the hub names the actor (`d7-tailnet-no-accounts`). `Create`, `Update` and
+  `CloseIssue` write no Log entry and take no author: who made those changes is recorded only
+  in the hub's git commit, or in a Log entry the hub adds itself.
+- The etag: every store write but `Create` takes it as if-match and fails with a
+  `*ConflictError` when the task changed meanwhile; how clients use it is Q13's
+  (`q13-concurrent-edits`).
 
 Not used: `type` (always the default), `plan`, `related`, `standing`. Q8 may give
 `standing` or `related` a meaning (for example a project that only groups tasks).

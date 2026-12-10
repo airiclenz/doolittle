@@ -22,11 +22,34 @@ this Note when a check finds a difference.
   `docs/site/reference/file-format.md`: the Issue header keys are exactly `title`, `status`,
   `type`, `priority` (0 to 4), `labels`, `deps`, `related`, `plan`, `standing`, `aliases`,
   `created`, `closed` and `reason`. The only time fields are `created` and `closed`; there is
-  no due date, start date or recurrence. Any other key is an error, so this project cannot
-  add its own keys until capcom has an extension key (Note `d18-time-fields-ext`).
-- Verified 2026-12-10: every capcom package is under `internal/`, so no other Go module can
-  import it (Note `d17-capcom-public-api`). A Log entry is attributed to the git author
-  (`GIT_AUTHOR_NAME`, `git config user.name`, `USER`), not to a caller-chosen actor.
+  no due date, start date or recurrence. Any other key is an error.
+- Verified 2026-12-10 against capcom at commit `95f4bf2` (after 0.18.0, not yet in a tagged
+  release): store format 8 adds the header key `ext`, a flat map of string keys to string
+  values that capcom keeps, validates and writes back but never interprets (capcom ADR 0023).
+  A key matches `[a-z0-9][a-z0-9_-]*`; at most 64 keys, a value at most 1 KiB; `2026-12-24`
+  is kept as text, not a date. A new store is created at format 8 (tested); in an older
+  store a write that would add `ext` fails until `capcom upgrade --format 8` (Note
+  `d18-time-fields-ext`).
+- Verified 2026-12-10 against capcom at commit `95f4bf2` (`store/doc.go`): the public package
+  `github.com/airiclenz/capcom/store` opens (`Open`) or creates (`Init`) a store at the exact
+  root of a git working tree, and reads and writes Issues and Notes through the same write
+  path as the CLI (Note `d17-capcom-public-api`).
+  - **Experimental:** the API may change in any release until a v1; breaking changes are
+    listed in capcom's CHANGELOG under "Go API (breaking):". Pin a version.
+  - **Writes files only, never commits:** committing is the caller's decision.
+  - **Concurrency:** every method is safe from many goroutines; calls on one root run one at
+    a time under a shared mutex and give up when their context ends. Nothing locks across
+    processes, so a capcom CLI writing the same store can interleave.
+  - **Optimistic writes:** every write but `Create` takes an optional if-match etag and fails
+    with a `*ConflictError` when the file changed. `Apply` runs a batch all or none.
+  - **Author:** only `AppendLog` and `Reopen` take an author for the Log entry they add; ""
+    falls back to the git author. `Create`, `Update` and `CloseIssue` add no Log entry.
+  - **Outside changes:** every read first brings the index up to date with the files, so a
+    pull or hand edit is seen; `Refresh` returns the Issues and Notes changed outside the
+    handle.
+  - **Speed:** capcom's Note `store-layout-scale` measures 10,000 Issues (9,000 closed) and
+    300 Notes on a Raspberry Pi 5: reads 140 to 200 ms, create 255 ms, close about 290 ms,
+    a cold index build 3.3 s.
 - Ids are chosen by the author, never generated: a kebab slug of 1 to 4 words, at most 40
   characters, unique across the tree, closed Issues included.
 - Verified 2026-12-10 with capcom 0.18.0 in a throwaway git repository holding no code

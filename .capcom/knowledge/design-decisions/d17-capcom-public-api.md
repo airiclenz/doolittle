@@ -14,5 +14,10 @@ The work is filed in the capcom repository under its Issue `embed-as-datastore`:
 `concurrent-api-use`, `report-external-changes` and `scale-benchmark`. capcom decides the
 package path and the stability promise there (`public-api-decision`).
 
-Until that API exists, doolittle code that needs capcom waits for it (`task-core`). Do not
-build a CLI wrapper as a stop-gap.
+Delivered 2026-12-10: all of that work is closed, at capcom commit `95f4bf2`, which no
+tagged release holds yet. The package is `github.com/airiclenz/capcom/store`, marked
+experimental until a v1, with every breaking change listed in capcom's CHANGELOG under
+"Go API (breaking):". What it offers is in Note `building-blocks`. Pin a capcom version in
+`go.mod` and read that CHANGELOG entry before raising it.
+
+Do not build a CLI wrapper, not even as a stop-gap.
