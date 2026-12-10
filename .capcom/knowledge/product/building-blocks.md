@@ -1,11 +1,11 @@
 ---
-title: The two building blocks, capcom and apogee, as their READMEs describe them (not yet verified)
+title: "The two building blocks, capcom and apogee: README summary, with the parts verified against the code marked"
 labels: [product, capcom, apogee, unverified]
 ---
 
-Summarised from the project READMEs as read in autumn 2026. Not yet checked against the
-code: the `verify-*` and `spike-*` issues do that. Correct this Note when a check finds a
-difference.
+Summarised from the project READMEs as read in autumn 2026. Bullets starting "Verified"
+were checked against the code or by a test; the rest are still the README's word. Correct
+this Note when a check finds a difference.
 
 ## capcom
 
