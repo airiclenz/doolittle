@@ -49,7 +49,9 @@
 - Any HTTP route for AI; the scheduler.
 - Running the latency probe; closing `embed-apogee-engine`.
 
-## 1. Optional `ai:` block in the hub configuration
+## 1. Optional `ai:` block in the hub configuration — ✅ DONE (2026-12-11)
+
+NOTES (2026-12-11): default efforts are exported constants (`DefaultCaptureEffort`, `DefaultTriageEffort`, `DefaultPlanEffort`) beside `DefaultModel`; an empty query (`?`) and an empty fragment (`#`) are refused along with non-empty ones; a null `ai:` key (no mapping) decodes as no block and leaves AI disabled.
 
 **What:**
 **Goal:** `config.Load` accepts an optional `ai:` block and returns it validated with defaults applied; a file without it loads with `Config.AI == nil`.

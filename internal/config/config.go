@@ -8,10 +8,12 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -39,6 +41,35 @@ var validLogLevels = map[string]bool{
 // up to 31 lowercase letters, digits or hyphens.
 var spaceIDPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
+// DefaultModel is the model the hub asks the model server for when the ai
+// block names none.
+const DefaultModel = "local/Qwen4-35B-A3B-UD-IQ4_XS"
+
+// Default reasoning efforts per AI job kind, used when the ai.effort block
+// leaves a kind unset.
+const (
+	DefaultCaptureEffort = "low"
+	DefaultTriageEffort  = "high"
+	DefaultPlanEffort    = "high"
+)
+
+// validEfforts is the allow-list for the ai.effort values. It mirrors the
+// effort names of the AI engine without importing it.
+var validEfforts = map[string]bool{
+	"off":     true,
+	"none":    true,
+	"minimal": true,
+	"low":     true,
+	"medium":  true,
+	"high":    true,
+	"xhigh":   true,
+	"max":     true,
+}
+
+// envVarNamePattern is the allow-list for ai.api_key_env: a portable
+// environment variable name.
+var envVarNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
 // Config is the validated hub configuration.
 type Config struct {
 	// Listen holds the host:port addresses the hub binds to. Every host is an
@@ -52,6 +83,42 @@ type Config struct {
 	// Spaces holds the spaces the hub serves. There is at least one entry;
 	// ids and paths are unique.
 	Spaces []Space `yaml:"spaces"`
+
+	// AI holds the model server settings. It is nil when the file has no ai
+	// block, which means the AI is disabled.
+	AI *AI `yaml:"ai"`
+}
+
+// AI holds the settings of the model server the hub's AI talks to.
+type AI struct {
+	// Endpoint is the base URL of the OpenAI-compatible model server: http or
+	// https, with a host, no query or fragment, and no trailing /v1.
+	Endpoint string `yaml:"endpoint"`
+
+	// Model is the model name sent to the server; DefaultModel when the file
+	// sets none.
+	Model string `yaml:"model"`
+
+	// APIKeyEnv names the environment variable that holds the API key, or is
+	// empty when the server needs none. Load never reads the variable.
+	APIKeyEnv string `yaml:"api_key_env"`
+
+	// Effort holds the reasoning effort per AI job kind.
+	Effort Effort `yaml:"effort"`
+}
+
+// Effort holds the reasoning effort for each AI job kind. Each value is one of
+// off, none, minimal, low, medium, high, xhigh or max; an unset kind gets its
+// default (DefaultCaptureEffort, DefaultTriageEffort, DefaultPlanEffort).
+type Effort struct {
+	// Capture is the effort for capture jobs.
+	Capture string `yaml:"capture"`
+
+	// Triage is the effort for triage jobs.
+	Triage string `yaml:"triage"`
+
+	// Plan is the effort for plan jobs.
+	Plan string `yaml:"plan"`
 }
 
 // Space is one configured space: a data repository the hub serves.
@@ -77,7 +144,9 @@ type Log struct {
 // list, a bad or duplicate space id and a missing, relative or duplicate space
 // path are all errors; each error names the offending key and value. An absent
 // log level becomes DefaultLogLevel, and every space path is returned cleaned
-// (filepath.Clean).
+// (filepath.Clean). The ai block is optional: without it AI is nil; with it,
+// a missing or malformed endpoint, a malformed api_key_env name and an unknown
+// effort are errors, and an absent model or effort gets its default.
 func Load(path string) (Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -91,6 +160,9 @@ func Load(path string) (Config, error) {
 
 	if config.Log.Level == "" {
 		config.Log.Level = DefaultLogLevel
+	}
+	if config.AI != nil {
+		applyAIDefaults(config.AI)
 	}
 	if err := validate(config); err != nil {
 		return Config{}, fmt.Errorf("config %s: %w", path, err)
@@ -134,8 +206,24 @@ func decode(data []byte) (Config, error) {
 	return config, nil
 }
 
-// validate checks the listen addresses, the log level and the spaces of
-// config.
+// applyAIDefaults fills the model and each effort that ai leaves empty.
+func applyAIDefaults(ai *AI) {
+	if ai.Model == "" {
+		ai.Model = DefaultModel
+	}
+	if ai.Effort.Capture == "" {
+		ai.Effort.Capture = DefaultCaptureEffort
+	}
+	if ai.Effort.Triage == "" {
+		ai.Effort.Triage = DefaultTriageEffort
+	}
+	if ai.Effort.Plan == "" {
+		ai.Effort.Plan = DefaultPlanEffort
+	}
+}
+
+// validate checks the listen addresses, the log level, the spaces and the ai
+// block of config.
 func validate(config Config) error {
 	if len(config.Listen) == 0 {
 		return errors.New("listen is required: give at least one host:port address")
@@ -159,7 +247,75 @@ func validate(config Config) error {
 			config.Log.Level,
 		)
 	}
-	return validateSpaces(config.Spaces)
+	if err := validateSpaces(config.Spaces); err != nil {
+		return err
+	}
+	if config.AI != nil {
+		return validateAI(*config.AI)
+	}
+	return nil
+}
+
+// validateAI checks the endpoint, the api_key_env name and the efforts of an
+// ai block whose defaults are already applied.
+func validateAI(ai AI) error {
+	if err := validateEndpoint(ai.Endpoint); err != nil {
+		return fmt.Errorf("ai.endpoint %q: %w", ai.Endpoint, err)
+	}
+	if ai.APIKeyEnv != "" && !envVarNamePattern.MatchString(ai.APIKeyEnv) {
+		return fmt.Errorf(
+			"ai.api_key_env %q: must be an environment variable name (a letter or underscore followed by letters, digits or underscores)",
+			ai.APIKeyEnv,
+		)
+	}
+
+	efforts := []struct {
+		key   string
+		value string
+	}{
+		{key: "capture", value: ai.Effort.Capture},
+		{key: "triage", value: ai.Effort.Triage},
+		{key: "plan", value: ai.Effort.Plan},
+	}
+	for _, effort := range efforts {
+		if !validEfforts[effort.value] {
+			return fmt.Errorf(
+				"ai.effort.%s %q: must be one of off, none, minimal, low, medium, high, xhigh, max",
+				effort.key,
+				effort.value,
+			)
+		}
+	}
+	return nil
+}
+
+// validateEndpoint checks that endpoint is an http or https URL with a host,
+// no query or fragment, and no path ending in /v1: the client adds the API
+// version itself.
+func validateEndpoint(endpoint string) error {
+	if endpoint == "" {
+		return errors.New("endpoint is required: give the model server base URL")
+	}
+	parsed, err := url.Parse(endpoint)
+	if err != nil {
+		return errors.New("not a valid URL")
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return errors.New("scheme must be http or https")
+	}
+	if parsed.Host == "" {
+		return errors.New("host is required")
+	}
+	if parsed.RawQuery != "" || parsed.ForceQuery {
+		return errors.New("must not have a query")
+	}
+	if parsed.Fragment != "" || strings.HasSuffix(endpoint, "#") {
+		return errors.New("must not have a fragment")
+	}
+	if strings.HasSuffix(parsed.Path, "/v1") || strings.HasSuffix(parsed.Path, "/v1/") {
+		return errors.New("give the server base URL without /v1")
+	}
+	return nil
 }
 
 // validateSpaces checks that spaces is not empty, that every id matches

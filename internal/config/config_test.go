@@ -280,3 +280,178 @@ func TestDefaultPath(t *testing.T) {
 		t.Errorf("DefaultPath() = %q, want it to end with doolittle/hub.yaml", path)
 	}
 }
+
+func TestLoad_AI(t *testing.T) {
+	t.Parallel()
+	base := "listen: [\"127.0.0.1:8080\"]\n" +
+		spacesDocument(Space{ID: "main", Path: filepath.Join(t.TempDir(), "main")})
+	defaultEffort := Effort{
+		Capture: DefaultCaptureEffort,
+		Triage:  DefaultTriageEffort,
+		Plan:    DefaultPlanEffort,
+	}
+
+	tests := []struct {
+		name         string
+		aiBlock      string
+		wantAI       *AI
+		wantErrParts []string
+	}{
+		{
+			name:    "no block disables AI",
+			aiBlock: "",
+			wantAI:  nil,
+		},
+		{
+			name:    "minimal block gets defaults",
+			aiBlock: "ai:\n  endpoint: http://127.0.0.1:8000\n",
+			wantAI: &AI{
+				Endpoint: "http://127.0.0.1:8000",
+				Model:    DefaultModel,
+				Effort:   defaultEffort,
+			},
+		},
+		{
+			name: "full block kept as written",
+			aiBlock: "ai:\n  endpoint: https://models.example:8443/llm/\n  model: other\n" +
+				"  api_key_env: MODEL_KEY\n" +
+				"  effort:\n    capture: off\n    triage: medium\n    plan: max\n",
+			wantAI: &AI{
+				Endpoint:  "https://models.example:8443/llm/",
+				Model:     "other",
+				APIKeyEnv: "MODEL_KEY",
+				Effort:    Effort{Capture: "off", Triage: "medium", Plan: "max"},
+			},
+		},
+		{
+			name:    "partial effort keeps the other defaults",
+			aiBlock: "ai:\n  endpoint: http://127.0.0.1:8000\n  effort:\n    triage: low\n",
+			wantAI: &AI{
+				Endpoint: "http://127.0.0.1:8000",
+				Model:    DefaultModel,
+				Effort:   Effort{Capture: DefaultCaptureEffort, Triage: "low", Plan: DefaultPlanEffort},
+			},
+		},
+		{
+			name:         "empty block is a missing endpoint",
+			aiBlock:      "ai: {}\n",
+			wantErrParts: []string{`ai.endpoint ""`, "required"},
+		},
+		{
+			name:         "block without endpoint",
+			aiBlock:      "ai:\n  model: other\n",
+			wantErrParts: []string{`ai.endpoint ""`, "required"},
+		},
+		{
+			name:         "endpoint with an unsupported scheme",
+			aiBlock:      "ai:\n  endpoint: ftp://127.0.0.1:8000\n",
+			wantErrParts: []string{`ai.endpoint "ftp://127.0.0.1:8000"`, "http or https"},
+		},
+		{
+			name:         "endpoint without a scheme",
+			aiBlock:      "ai:\n  endpoint: 127.0.0.1:8000\n",
+			wantErrParts: []string{`ai.endpoint "127.0.0.1:8000"`},
+		},
+		{
+			name:         "endpoint without a host",
+			aiBlock:      "ai:\n  endpoint: http:///path\n",
+			wantErrParts: []string{`ai.endpoint "http:///path"`, "host"},
+		},
+		{
+			name:         "endpoint with a query",
+			aiBlock:      "ai:\n  endpoint: http://127.0.0.1:8000/?key=1\n",
+			wantErrParts: []string{`ai.endpoint "http://127.0.0.1:8000/?key=1"`, "query"},
+		},
+		{
+			name:         "endpoint with an empty query",
+			aiBlock:      "ai:\n  endpoint: http://127.0.0.1:8000/?\n",
+			wantErrParts: []string{`ai.endpoint "http://127.0.0.1:8000/?"`, "query"},
+		},
+		{
+			name:         "endpoint with a fragment",
+			aiBlock:      "ai:\n  endpoint: \"http://127.0.0.1:8000/#top\"\n",
+			wantErrParts: []string{`ai.endpoint "http://127.0.0.1:8000/#top"`, "fragment"},
+		},
+		{
+			name:         "endpoint ending in /v1",
+			aiBlock:      "ai:\n  endpoint: http://127.0.0.1:8000/v1\n",
+			wantErrParts: []string{`ai.endpoint "http://127.0.0.1:8000/v1"`, "without /v1"},
+		},
+		{
+			name:         "endpoint ending in /v1/",
+			aiBlock:      "ai:\n  endpoint: http://127.0.0.1:8000/llm/v1/\n",
+			wantErrParts: []string{`ai.endpoint "http://127.0.0.1:8000/llm/v1/"`, "without /v1"},
+		},
+		{
+			name:         "api_key_env with a hyphen",
+			aiBlock:      "ai:\n  endpoint: http://127.0.0.1:8000\n  api_key_env: MODEL-KEY\n",
+			wantErrParts: []string{`ai.api_key_env "MODEL-KEY"`},
+		},
+		{
+			name:         "api_key_env starting with a digit",
+			aiBlock:      "ai:\n  endpoint: http://127.0.0.1:8000\n  api_key_env: 1KEY\n",
+			wantErrParts: []string{`ai.api_key_env "1KEY"`},
+		},
+		{
+			name:         "unknown capture effort",
+			aiBlock:      "ai:\n  endpoint: http://127.0.0.1:8000\n  effort:\n    capture: extreme\n",
+			wantErrParts: []string{`ai.effort.capture "extreme"`},
+		},
+		{
+			name:         "unknown triage effort",
+			aiBlock:      "ai:\n  endpoint: http://127.0.0.1:8000\n  effort:\n    triage: High\n",
+			wantErrParts: []string{`ai.effort.triage "High"`},
+		},
+		{
+			name:         "unknown plan effort",
+			aiBlock:      "ai:\n  endpoint: http://127.0.0.1:8000\n  effort:\n    plan: ultra\n",
+			wantErrParts: []string{`ai.effort.plan "ultra"`},
+		},
+		{
+			name:         "unknown key under ai",
+			aiBlock:      "ai:\n  endpoint: http://127.0.0.1:8000\n  modle: other\n",
+			wantErrParts: []string{"modle"},
+		},
+		{
+			name:         "unknown key under ai.effort",
+			aiBlock:      "ai:\n  endpoint: http://127.0.0.1:8000\n  effort:\n    triag: low\n",
+			wantErrParts: []string{"triag"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := writeConfigFile(t, base+tt.aiBlock)
+
+			config, err := Load(path)
+
+			if tt.wantErrParts != nil {
+				if err == nil {
+					t.Fatalf("Load() error = nil, want error containing %q", tt.wantErrParts)
+				}
+				for _, part := range tt.wantErrParts {
+					if !strings.Contains(err.Error(), part) {
+						t.Errorf("Load() error = %q, want it to contain %q", err, part)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load() error = %v, want nil", err)
+			}
+			if tt.wantAI == nil {
+				if config.AI != nil {
+					t.Errorf("AI = %+v, want nil", *config.AI)
+				}
+				return
+			}
+			if config.AI == nil {
+				t.Fatalf("AI = nil, want %+v", *tt.wantAI)
+			}
+			if *config.AI != *tt.wantAI {
+				t.Errorf("AI = %+v, want %+v", *config.AI, *tt.wantAI)
+			}
+		})
+	}
+}
