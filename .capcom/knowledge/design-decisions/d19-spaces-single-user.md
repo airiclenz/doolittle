@@ -12,8 +12,9 @@ data layout:
 - **A space is one capcom data repository** (`d14-personal-data-repo`): its own git repository
   with its own tasks and its own Notes (`d15-notes-as-memory`). Git shares a whole repository or
   nothing, so the repository is the sharing boundary. Never share part of a space.
-- **The hub's configuration lists the spaces** it serves. The first version configures exactly
-  one, created on first run (`data-repo-layout`).
+- **The hub's configuration lists the spaces** it serves: at least one, each with an id and an
+  absolute path, and several allowed (owner, 2026-12-11, replacing "exactly one"). Each is
+  created on first run (`data-repo-layout`).
 - **Every operation names a space and an actor** (`d8-one-operation-layer`). With one space and
   one person both are fixed, but they go through the operation layer, the REST API, the AI tools
   and MCP, so a second space or a second person changes no signature.

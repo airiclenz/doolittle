@@ -69,7 +69,7 @@ func TestRunConfigWithoutHome(t *testing.T) {
 	t.Setenv("HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
 	address := freeAddress(t)
-	configPath := writeConfig(t, listenConfig(address, "info"))
+	configPath := writeConfig(t, listenConfig(t, address, "info"))
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	var stderr bytes.Buffer
@@ -87,7 +87,7 @@ func TestRunConfigWithoutHome(t *testing.T) {
 func TestRunStartsAndStops(t *testing.T) {
 	t.Parallel()
 	address := freeAddress(t)
-	configPath := writeConfig(t, listenConfig(address, "info"))
+	configPath := writeConfig(t, listenConfig(t, address, "info"))
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	var stderr bytes.Buffer
@@ -109,7 +109,7 @@ func TestRunBindFailure(t *testing.T) {
 	}
 	t.Cleanup(func() { held.Close() })
 	address := held.Addr().String()
-	configPath := writeConfig(t, listenConfig(address, "info"))
+	configPath := writeConfig(t, listenConfig(t, address, "info"))
 	var stderr bytes.Buffer
 
 	code := run(context.Background(), []string{"-config", configPath}, &stderr)
@@ -123,7 +123,7 @@ func TestRunBindFailure(t *testing.T) {
 // parallel with another test: no t.Parallel.
 func TestRunSigterm(t *testing.T) {
 	address := freeAddress(t)
-	configPath := writeConfig(t, listenConfig(address, "info"))
+	configPath := writeConfig(t, listenConfig(t, address, "info"))
 	var stderr bytes.Buffer
 	done := startHub(context.Background(), configPath, &stderr)
 	waitForHealth(t, address)
@@ -140,7 +140,7 @@ func TestRunSigterm(t *testing.T) {
 func TestRunDebugLevel(t *testing.T) {
 	t.Parallel()
 	address := freeAddress(t)
-	configPath := writeConfig(t, listenConfig(address, "debug"))
+	configPath := writeConfig(t, listenConfig(t, address, "debug"))
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	var stderr bytes.Buffer
@@ -177,9 +177,16 @@ func countLinesContaining(text, substring string) int {
 	return count
 }
 
-// listenConfig returns a config document listening on address at levelName.
-func listenConfig(address, levelName string) string {
-	return fmt.Sprintf("listen: [%q]\nlog:\n  level: %s\n", address, levelName)
+// listenConfig returns a config document listening on address at levelName
+// with one space, main, under a per-test directory.
+func listenConfig(t *testing.T, address, levelName string) string {
+	t.Helper()
+	return fmt.Sprintf(
+		"listen: [%q]\nlog:\n  level: %s\nspaces:\n  - id: main\n    path: %q\n",
+		address,
+		levelName,
+		t.TempDir(),
+	)
 }
 
 // startHub runs the command with configPath in the background and returns a

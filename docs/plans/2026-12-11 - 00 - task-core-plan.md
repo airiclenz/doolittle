@@ -51,7 +51,13 @@ of a named actor, with per-field conflict checks and the due/start/recur time fi
 - capcom is `// indirect` in `go.mod` at the base because nothing imports it yet. Item 2, the first to import it, runs `go mod tidy` and commits `go.mod` and `go.sum` with it.
 - Loose ends, not in scope: the archived hub-skeleton plan's header still says "Status: unexecuted"; `internal/config`'s duplicate-listen check does not normalise addresses, so `127.0.0.1:8080` and `[::ffff:127.0.0.1]:8080` both pass (binding fails later; minor).
 
-## 1. Config: the spaces list
+## 1. Config: the spaces list — ✅ DONE (2026-12-11)
+
+NOTES (2026-12-11): space paths are validated as written and cleaned (filepath.Clean) after validation, so errors quote the path the user wrote while duplicates compare cleaned (`/x/main` and `/x/main/` are one path); an absent path gets its own "path is required" error rather than the "must be an absolute path" one.
+
+NOTES (2026-12-11): consequential edit — .capcom/knowledge/design-decisions/d19-spaces-single-user.md: made necessary by allowing several spaces (the plan names D19's "configures exactly one" as superseded by the ratified Spaces config call)
+
+NOTES (2026-12-11): consequential edit — .capcom/knowledge/design-decisions/d14-personal-data-repo.md: made necessary by allowing several spaces ("the first version has one" became false)
 
 **What:**
 **Goal:** `config.Load` returns the configured spaces; a missing or empty `spaces` list, a bad or duplicate id, and a missing, relative or duplicate path are errors naming the key and value.

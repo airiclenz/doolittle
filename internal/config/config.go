@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 
 	"go.yaml.in/yaml/v3"
@@ -34,6 +35,10 @@ var validLogLevels = map[string]bool{
 	"error": true,
 }
 
+// spaceIDPattern is the allow-list for spaces[].id: a lowercase letter, then
+// up to 31 lowercase letters, digits or hyphens.
+var spaceIDPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+
 // Config is the validated hub configuration.
 type Config struct {
 	// Listen holds the host:port addresses the hub binds to. Every host is an
@@ -43,6 +48,20 @@ type Config struct {
 
 	// Log holds the logging settings.
 	Log Log `yaml:"log"`
+
+	// Spaces holds the spaces the hub serves. There is at least one entry;
+	// ids and paths are unique.
+	Spaces []Space `yaml:"spaces"`
+}
+
+// Space is one configured space: a data repository the hub serves.
+type Space struct {
+	// ID names the space: a lowercase letter followed by up to 31 lowercase
+	// letters, digits or hyphens.
+	ID string `yaml:"id"`
+
+	// Path is the absolute, cleaned path of the space's data repository.
+	Path string `yaml:"path"`
 }
 
 // Log holds the logging settings of the hub.
@@ -54,9 +73,11 @@ type Log struct {
 
 // Load reads the YAML file at path, decodes it into a Config and validates it.
 // Unknown keys, more than one YAML document, a missing or empty listen list,
-// an invalid listen address and an unknown log level are all errors; each
-// error names the offending key and value. An absent log level becomes
-// DefaultLogLevel.
+// an invalid listen address, an unknown log level, a missing or empty spaces
+// list, a bad or duplicate space id and a missing, relative or duplicate space
+// path are all errors; each error names the offending key and value. An absent
+// log level becomes DefaultLogLevel, and every space path is returned cleaned
+// (filepath.Clean).
 func Load(path string) (Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -73,6 +94,9 @@ func Load(path string) (Config, error) {
 	}
 	if err := validate(config); err != nil {
 		return Config{}, fmt.Errorf("config %s: %w", path, err)
+	}
+	for index := range config.Spaces {
+		config.Spaces[index].Path = filepath.Clean(config.Spaces[index].Path)
 	}
 	return config, nil
 }
@@ -110,7 +134,8 @@ func decode(data []byte) (Config, error) {
 	return config, nil
 }
 
-// validate checks the listen addresses and the log level of config.
+// validate checks the listen addresses, the log level and the spaces of
+// config.
 func validate(config Config) error {
 	if len(config.Listen) == 0 {
 		return errors.New("listen is required: give at least one host:port address")
@@ -133,6 +158,45 @@ func validate(config Config) error {
 			"log.level %q: must be one of debug, info, warn, error",
 			config.Log.Level,
 		)
+	}
+	return validateSpaces(config.Spaces)
+}
+
+// validateSpaces checks that spaces is not empty, that every id matches
+// spaceIDPattern, that every path is absolute, and that no id or path appears
+// twice. Paths are compared cleaned, so /data/main and /data/main/ are one
+// path; errors quote the path as written.
+func validateSpaces(spaces []Space) error {
+	if len(spaces) == 0 {
+		return errors.New("spaces is required: give at least one space with an id and an absolute path")
+	}
+
+	seenIDs := make(map[string]bool, len(spaces))
+	seenPaths := make(map[string]bool, len(spaces))
+	for index, space := range spaces {
+		if !spaceIDPattern.MatchString(space.ID) {
+			return fmt.Errorf(
+				"spaces[%d].id %q: must be a lowercase letter followed by up to 31 lowercase letters, digits or hyphens",
+				index,
+				space.ID,
+			)
+		}
+		if seenIDs[space.ID] {
+			return fmt.Errorf("spaces[%d].id %q: duplicate id", index, space.ID)
+		}
+		seenIDs[space.ID] = true
+
+		if space.Path == "" {
+			return fmt.Errorf("spaces[%d].path %q: path is required", index, space.Path)
+		}
+		if !filepath.IsAbs(space.Path) {
+			return fmt.Errorf("spaces[%d].path %q: must be an absolute path", index, space.Path)
+		}
+		cleanedPath := filepath.Clean(space.Path)
+		if seenPaths[cleanedPath] {
+			return fmt.Errorf("spaces[%d].path %q: duplicate path", index, space.Path)
+		}
+		seenPaths[cleanedPath] = true
 	}
 	return nil
 }

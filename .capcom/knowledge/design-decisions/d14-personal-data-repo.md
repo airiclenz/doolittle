@@ -5,8 +5,8 @@ labels: [decision, working-assumption]
 
 Working assumption. Tasks live in a dedicated git repository in capcom's format, never in
 this one (`dev-vs-runtime-store`). The hub commits after each change, which gives history
-and undo. Each such repository is one space (`d19-spaces-single-user`), and the first version
-has one.
+and undo. Each such repository is one space (`d19-spaces-single-user`), and the hub configuration
+lists at least one.
 
 
 ## Commits and backup

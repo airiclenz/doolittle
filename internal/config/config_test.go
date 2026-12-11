@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,38 +20,125 @@ func writeConfigFile(t *testing.T, content string) string {
 	return path
 }
 
+// spacesDocument returns a spaces key listing spaces as written, in order.
+func spacesDocument(spaces ...Space) string {
+	var builder strings.Builder
+	builder.WriteString("spaces:\n")
+	for _, space := range spaces {
+		fmt.Fprintf(&builder, "  - id: %q\n    path: %q\n", space.ID, space.Path)
+	}
+	return builder.String()
+}
+
 func TestLoad(t *testing.T) {
 	t.Parallel()
+	spaceRoot := t.TempDir()
+	mainPath := filepath.Join(spaceRoot, "main")
+	workPath := filepath.Join(spaceRoot, "work")
+	oneSpace := spacesDocument(Space{ID: "main", Path: mainPath})
+	wantOneSpace := []Space{{ID: "main", Path: mainPath}}
+	separator := string(filepath.Separator)
+	const validListen = "listen: [\"127.0.0.1:8080\"]\n"
+
 	tests := []struct {
 		name         string
 		content      string
 		wantListen   []string
 		wantLevel    string
+		wantSpaces   []Space
 		wantErrParts []string
 	}{
 		{
 			name:       "valid IPv4 address",
-			content:    "listen: [\"100.64.0.1:8080\"]\nlog:\n  level: warn\n",
+			content:    "listen: [\"100.64.0.1:8080\"]\nlog:\n  level: warn\n" + oneSpace,
 			wantListen: []string{"100.64.0.1:8080"},
 			wantLevel:  "warn",
+			wantSpaces: wantOneSpace,
 		},
 		{
 			name:       "valid IPv6 address",
-			content:    "listen: [\"[fd7a:115c:a1e0::1]:8080\"]\n",
+			content:    "listen: [\"[fd7a:115c:a1e0::1]:8080\"]\n" + oneSpace,
 			wantListen: []string{"[fd7a:115c:a1e0::1]:8080"},
 			wantLevel:  "info",
+			wantSpaces: wantOneSpace,
 		},
 		{
 			name:       "loopback addresses",
-			content:    "listen:\n  - 127.0.0.1:8080\n  - \"[::1]:8080\"\nlog:\n  level: debug\n",
+			content:    "listen:\n  - 127.0.0.1:8080\n  - \"[::1]:8080\"\nlog:\n  level: debug\n" + oneSpace,
 			wantListen: []string{"127.0.0.1:8080", "[::1]:8080"},
 			wantLevel:  "debug",
+			wantSpaces: wantOneSpace,
 		},
 		{
 			name:       "absent level defaults to info",
-			content:    "listen: [\"127.0.0.1:8080\"]\n",
+			content:    validListen + oneSpace,
 			wantListen: []string{"127.0.0.1:8080"},
 			wantLevel:  DefaultLogLevel,
+			wantSpaces: wantOneSpace,
+		},
+		{
+			name:       "two spaces",
+			content:    validListen + spacesDocument(Space{ID: "main", Path: mainPath}, Space{ID: "work-2", Path: workPath}),
+			wantListen: []string{"127.0.0.1:8080"},
+			wantLevel:  DefaultLogLevel,
+			wantSpaces: []Space{{ID: "main", Path: mainPath}, {ID: "work-2", Path: workPath}},
+		},
+		{
+			name:       "space path is cleaned",
+			content:    validListen + spacesDocument(Space{ID: "main", Path: workPath + separator + ".." + separator + "main" + separator}),
+			wantListen: []string{"127.0.0.1:8080"},
+			wantLevel:  DefaultLogLevel,
+			wantSpaces: wantOneSpace,
+		},
+		{
+			name:         "missing spaces",
+			content:      validListen,
+			wantErrParts: []string{"spaces is required"},
+		},
+		{
+			name:         "empty spaces list",
+			content:      validListen + "spaces: []\n",
+			wantErrParts: []string{"spaces is required"},
+		},
+		{
+			name:         "missing space id",
+			content:      validListen + "spaces:\n  - path: " + fmt.Sprintf("%q", mainPath) + "\n",
+			wantErrParts: []string{`spaces[0].id ""`, "lowercase letter"},
+		},
+		{
+			name:         "uppercase space id",
+			content:      validListen + spacesDocument(Space{ID: "Main", Path: mainPath}),
+			wantErrParts: []string{`spaces[0].id "Main"`, "lowercase letter"},
+		},
+		{
+			name:         "space id starting with a digit",
+			content:      validListen + spacesDocument(Space{ID: "1main", Path: mainPath}),
+			wantErrParts: []string{`spaces[0].id "1main"`, "lowercase letter"},
+		},
+		{
+			name:         "space id too long",
+			content:      validListen + spacesDocument(Space{ID: "a" + strings.Repeat("b", 32), Path: mainPath}),
+			wantErrParts: []string{`spaces[0].id "a` + strings.Repeat("b", 32) + `"`, "up to 31"},
+		},
+		{
+			name:         "duplicate space id",
+			content:      validListen + spacesDocument(Space{ID: "main", Path: mainPath}, Space{ID: "main", Path: workPath}),
+			wantErrParts: []string{`spaces[1].id "main"`, "duplicate id"},
+		},
+		{
+			name:         "missing space path",
+			content:      validListen + "spaces:\n  - id: main\n",
+			wantErrParts: []string{`spaces[0].path ""`, "path is required"},
+		},
+		{
+			name:         "relative space path",
+			content:      validListen + spacesDocument(Space{ID: "main", Path: mainPath}, Space{ID: "work", Path: "rel/dir"}),
+			wantErrParts: []string{`spaces[1].path "rel/dir"`, "must be an absolute path"},
+		},
+		{
+			name:         "duplicate space path",
+			content:      validListen + spacesDocument(Space{ID: "main", Path: mainPath}, Space{ID: "work", Path: mainPath + separator}),
+			wantErrParts: []string{`spaces[1].path`, "duplicate path"},
 		},
 		{
 			name:         "empty file",
@@ -124,7 +212,7 @@ func TestLoad(t *testing.T) {
 		},
 		{
 			name:         "bad level",
-			content:      "listen: [\"127.0.0.1:8080\"]\nlog:\n  level: verbose\n",
+			content:      "listen: [\"127.0.0.1:8080\"]\nlog:\n  level: verbose\n" + oneSpace,
 			wantErrParts: []string{`log.level "verbose"`},
 		},
 		{
@@ -160,6 +248,9 @@ func TestLoad(t *testing.T) {
 			}
 			if config.Log.Level != tt.wantLevel {
 				t.Errorf("Log.Level = %q, want %q", config.Log.Level, tt.wantLevel)
+			}
+			if !slices.Equal(config.Spaces, tt.wantSpaces) {
+				t.Errorf("Spaces = %+v, want %+v", config.Spaces, tt.wantSpaces)
 			}
 		})
 	}
