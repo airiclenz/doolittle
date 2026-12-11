@@ -189,7 +189,9 @@ internal/fakellm/fakellm.go — New, Server.SetHang, Server.Requests; internal/a
 - `go vet ./internal/capture/...`
 **Commit:** `feat(capture): save captured text at once and propose its parse`
 
-## 8. Inbox triage
+## 8. Inbox triage — ✅ DONE (2026-12-11)
+NOTES (2026-12-11): "every open task in the inbox" is read as the open tasks directly under the inbox node (`Tree(ctx, spaceID, false)`, top-level node `space.InboxID`); subtasks of an inbox task are not listed separately, since moving their parent moves them. A tree without an inbox node counts as an empty inbox. The tree-read error is wrapped ("read the inbox of space <id>: %w"); the runner's error is returned unwrapped.
+NOTES (2026-12-11): the move and accept outcomes are two tests (`TestTriage_ScriptedMove_ProposesOneMoveFromTheInbox`, `TestTriage_ScriptedMoveAccepted_TaskLeavesTheInbox`) sharing a fixture; the script names the generated ids `renew-the-passport` and `travel` and fails fast when generation differs. The prompt carries no date, unlike capture's, as the plan lists only ids and titles.
 
 Depends on item 6.
 
