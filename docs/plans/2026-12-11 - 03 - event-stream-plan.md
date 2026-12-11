@@ -34,7 +34,7 @@
 - Changes made outside the hub, e.g. a git pull (`data-repo-git` publishes for those).
 - Reminder events (`reminder-scheduler`); any client; ids that survive a hub restart.
 
-## 1. Event broker
+## 1. Event broker — ✅ DONE (2026-12-11)
 
 **What:**
 **Goal:** a new package `internal/events` holds a `Broker` that numbers, buffers and fans out events, replays from a `Last-Event-ID`, and never blocks a publisher.
