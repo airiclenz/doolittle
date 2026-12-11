@@ -233,7 +233,13 @@ NOTES (2026-12-11): capcom's CloseIssue stores no author, so Complete and Drop v
 **Commit:** `feat(task): complete, drop, reopen and log tasks`
 Depends on item 6.
 
-## 8. Task core: move, remove and dependencies
+## 8. Task core: move, remove and dependencies — ✅ DONE (2026-12-11)
+
+NOTES (2026-12-11): Move returns `(Task, error)`, Remove returns `error`, AddDependency and RemoveDependency return `(Task, error)`; all validate the actor, which capcom records nowhere for these writes. Move and Remove resolve id first (so a prefix or alias of `inbox` is refused too) and hand the store the resolved id.
+
+NOTES (2026-12-11): capcom's bare `*FileError` for a task with subtasks or a parent inside the task's own subtree cannot be matched by type (it is capcom-internal), so `mapRefusal` maps an unsentinelled Move/Remove failure onto ErrRefused, keeping capcom's message, only after a read confirms the cause (`hasChildren` via `Store.Tree`, `isInSubtree` walking parent ids); any other unsentinelled failure comes back unchanged.
+
+NOTES (2026-12-11): `internal/task` now holds 10 non-test files with no `doc.go` file map (coding-standards package-map rule); pre-existing shape, not addressed here.
 
 **What:**
 **Goal:** `Service` moves a task under another parent or to the top, removes a task, and adds or removes one dependency per call.
