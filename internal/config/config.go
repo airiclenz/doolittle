@@ -260,7 +260,7 @@ func validate(config Config) error {
 // ai block whose defaults are already applied.
 func validateAI(ai AI) error {
 	if err := validateEndpoint(ai.Endpoint); err != nil {
-		return fmt.Errorf("ai.endpoint %q: %w", ai.Endpoint, err)
+		return fmt.Errorf("ai.endpoint %q: %w", redactUserinfo(ai.Endpoint), err)
 	}
 	if ai.APIKeyEnv != "" && !envVarNamePattern.MatchString(ai.APIKeyEnv) {
 		return fmt.Errorf(
@@ -290,8 +290,8 @@ func validateAI(ai AI) error {
 }
 
 // validateEndpoint checks that endpoint is an http or https URL with a host,
-// no query or fragment, and no path ending in /v1: the client adds the API
-// version itself.
+// no user name or password, no query or fragment, and no path ending in /v1:
+// the client adds the API version itself.
 func validateEndpoint(endpoint string) error {
 	if endpoint == "" {
 		return errors.New("endpoint is required: give the model server base URL")
@@ -306,6 +306,9 @@ func validateEndpoint(endpoint string) error {
 	if parsed.Host == "" {
 		return errors.New("host is required")
 	}
+	if parsed.User != nil {
+		return errors.New("must not carry a user name or password: give the API key through api_key_env")
+	}
 	if parsed.RawQuery != "" || parsed.ForceQuery {
 		return errors.New("must not have a query")
 	}
@@ -316,6 +319,22 @@ func validateEndpoint(endpoint string) error {
 		return errors.New("give the server base URL without /v1")
 	}
 	return nil
+}
+
+// redactUserinfo returns endpoint with everything between its scheme and its
+// last @ replaced by <redacted>, so an error can quote it without a password.
+// It works on the text, not a parsed URL, because an endpoint that fails to
+// parse can still carry a password.
+func redactUserinfo(endpoint string) string {
+	start := 0
+	if index := strings.Index(endpoint, "://"); index >= 0 {
+		start = index + len("://")
+	}
+	at := strings.LastIndex(endpoint[start:], "@")
+	if at < 0 {
+		return endpoint
+	}
+	return endpoint[:start] + "<redacted>" + endpoint[start+at:]
 }
 
 // validateSpaces checks that spaces is not empty, that every id matches

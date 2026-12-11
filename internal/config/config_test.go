@@ -296,6 +296,7 @@ func TestLoad_AI(t *testing.T) {
 		aiBlock      string
 		wantAI       *AI
 		wantErrParts []string
+		notInErr     []string
 	}{
 		{
 			name:    "no block disables AI",
@@ -408,6 +409,35 @@ func TestLoad_AI(t *testing.T) {
 			wantErrParts: []string{`ai.effort.plan "ultra"`},
 		},
 		{
+			name:         "endpoint with a user name and password",
+			aiBlock:      "ai:\n  endpoint: http://user:s3cret@127.0.0.1:8000\n",
+			wantErrParts: []string{`ai.endpoint "http://<redacted>@127.0.0.1:8000"`, "user name or password"},
+			notInErr:     []string{"s3cret", "user:"},
+		},
+		{
+			name:         "endpoint with a user name only",
+			aiBlock:      "ai:\n  endpoint: https://user@models.example\n",
+			wantErrParts: []string{`ai.endpoint "https://<redacted>@models.example"`, "user name or password"},
+		},
+		{
+			name:         "endpoint with a password and another fault",
+			aiBlock:      "ai:\n  endpoint: http://user:s3cret@127.0.0.1:8000/?key=1\n",
+			wantErrParts: []string{`ai.endpoint "http://<redacted>@127.0.0.1:8000/?key=1"`},
+			notInErr:     []string{"s3cret"},
+		},
+		{
+			name:         "unparseable endpoint with a password",
+			aiBlock:      "ai:\n  endpoint: http://user:s3cret@127.0.0.1:port\n",
+			wantErrParts: []string{`ai.endpoint "http://<redacted>@127.0.0.1:port"`, "not a valid URL"},
+			notInErr:     []string{"s3cret"},
+		},
+		{
+			name:         "endpoint with a password and no scheme",
+			aiBlock:      "ai:\n  endpoint: user:s3cret@127.0.0.1:8000\n",
+			wantErrParts: []string{`ai.endpoint "<redacted>@127.0.0.1:8000"`},
+			notInErr:     []string{"s3cret"},
+		},
+		{
 			name:         "unknown key under ai",
 			aiBlock:      "ai:\n  endpoint: http://127.0.0.1:8000\n  modle: other\n",
 			wantErrParts: []string{"modle"},
@@ -433,6 +463,11 @@ func TestLoad_AI(t *testing.T) {
 				for _, part := range tt.wantErrParts {
 					if !strings.Contains(err.Error(), part) {
 						t.Errorf("Load() error = %q, want it to contain %q", err, part)
+					}
+				}
+				for _, part := range tt.notInErr {
+					if strings.Contains(err.Error(), part) {
+						t.Errorf("Load() error = %q, want it not to contain %q", err, part)
 					}
 				}
 				return
