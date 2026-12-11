@@ -1,0 +1,330 @@
+package task
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/airiclenz/capcom/store"
+)
+
+// The names a ConflictError gives the fields of an Edit.
+const (
+	FieldTitle    = "title"
+	FieldNotes    = "notes"
+	FieldStatus   = "status"
+	FieldPriority = "priority"
+	FieldLabels   = "labels"
+)
+
+// maxUpdateAttempts is how often Update writes before a store conflict on
+// every attempt is reported as a ConflictError.
+const maxUpdateAttempts = 5
+
+// Change is the edit of one field: the value the caller saw and the value to
+// set.
+type Change[T any] struct {
+	// Seen is the value the caller read; the edit applies only while the
+	// field still holds it.
+	Seen T
+
+	// New is the value to set.
+	New T
+}
+
+// Edit names the fields Update changes; a nil field is left as it is.
+type Edit struct {
+	// Title changes the title; New must hold more than whitespace and is
+	// stored trimmed.
+	Title *Change[string]
+
+	// Notes changes the notes, compared and written as Task.Notes holds
+	// them; the Log section is kept byte for byte. New must hold no Log
+	// heading outside a fenced code block.
+	Notes *Change[string]
+
+	// Status changes the status to one outside the done and dropped
+	// categories; Complete, Drop and Reopen own those moves.
+	Status *Change[string]
+
+	// Priority changes the priority, from 0 to 4.
+	Priority *Change[int]
+
+	// Labels changes the labels, compared as sets.
+	Labels *Change[[]string]
+}
+
+// Update applies edit to the task id names in the space spaceID on behalf of
+// actor and returns the task as written. Each edited field must still hold
+// its Seen value; edits to other fields made since are kept. A field whose New
+// value it already holds is not written, and an edit that changes nothing
+// returns the task as it is. It writes no Log entry.
+//
+// It fails with ErrUnknownSpace for an unknown space, with ErrInvalid for an
+// invalid actor, an edit naming no field, a blank title, notes holding a Log
+// heading, a done, dropped or undeclared status or a value the store does not
+// accept, with ErrNotFound when nothing, or more than one task, answers to
+// id, with ErrRefused when the store refuses the write, and with a
+// *ConflictError naming the edited fields that no longer hold their Seen
+// value, or every edited field when the task kept changing under all
+// maxUpdateAttempts writes. Nothing is written then.
+func (s *Service) Update(
+	ctx context.Context,
+	spaceID string,
+	actor Actor,
+	id string,
+	edit Edit,
+) (Task, error) {
+	if err := actor.Validate(); err != nil {
+		return Task{}, err
+	}
+	if err := edit.validate(); err != nil {
+		return Task{}, err
+	}
+	data, err := s.storeOf(spaceID)
+	if err != nil {
+		return Task{}, err
+	}
+	if edit.Status != nil {
+		if err := checkOpenStatus(ctx, data, edit.Status.New); err != nil {
+			return Task{}, err
+		}
+	}
+
+	for range maxUpdateAttempts {
+		updated, err := updateOnce(ctx, data, id, edit)
+		if !errors.Is(err, store.ErrConflict) {
+			return updated, err
+		}
+	}
+	return Task{}, conflictOnEveryAttempt(ctx, data, id, edit)
+}
+
+// validate fails with ErrInvalid when the edit names no field, sets a blank
+// title or sets notes holding a Log section.
+func (e Edit) validate() error {
+	if len(e.fields()) == 0 {
+		return fmt.Errorf("%w: the edit changes no field", ErrInvalid)
+	}
+	if e.Title != nil && strings.TrimSpace(e.Title.New) == "" {
+		return fmt.Errorf("%w: a task needs a title", ErrInvalid)
+	}
+	if e.Notes != nil {
+		if _, log := splitLog(e.Notes.New); log != "" {
+			return fmt.Errorf(
+				"%w: notes cannot hold a %q line outside a fenced code block",
+				ErrInvalid,
+				logHeading,
+			)
+		}
+	}
+	return nil
+}
+
+// fields returns the names of the fields the edit changes, in Edit's order.
+func (e Edit) fields() []string {
+	candidates := []struct {
+		name     string
+		isEdited bool
+	}{
+		{FieldTitle, e.Title != nil},
+		{FieldNotes, e.Notes != nil},
+		{FieldStatus, e.Status != nil},
+		{FieldPriority, e.Priority != nil},
+		{FieldLabels, e.Labels != nil},
+	}
+	var names []string
+	for _, candidate := range candidates {
+		if candidate.isEdited {
+			names = append(names, candidate.name)
+		}
+	}
+	return names
+}
+
+// staleFields returns the names of the edited fields whose value in current
+// is no longer the one the caller saw.
+func (e Edit) staleFields(current Task) []string {
+	var names []string
+	if e.Title != nil && e.Title.Seen != current.Title {
+		names = append(names, FieldTitle)
+	}
+	if e.Notes != nil && trimBlankLines(e.Notes.Seen) != current.Notes {
+		names = append(names, FieldNotes)
+	}
+	if e.Status != nil && e.Status.Seen != current.Status {
+		names = append(names, FieldStatus)
+	}
+	if e.Priority != nil && e.Priority.Seen != current.Priority {
+		names = append(names, FieldPriority)
+	}
+	if e.Labels != nil && !isSameLabelSet(e.Labels.Seen, current.Labels) {
+		names = append(names, FieldLabels)
+	}
+	return names
+}
+
+// issueUpdate returns the store update that brings current, whose Issue body
+// is body, to the edit's New values, and whether it changes anything. A field
+// already holding its New value is left out.
+func (e Edit) issueUpdate(current Task, body string) (store.IssueUpdate, bool) {
+	var change store.IssueUpdate
+	isChanged := false
+	if e.Title != nil && strings.TrimSpace(e.Title.New) != current.Title {
+		title := strings.TrimSpace(e.Title.New)
+		change.Title, isChanged = &title, true
+	}
+	if e.Notes != nil && trimBlankLines(e.Notes.New) != current.Notes {
+		change.Replacements, change.Appends = notesEdit(body, trimBlankLines(e.Notes.New))
+		isChanged = true
+	}
+	if e.Status != nil && e.Status.New != current.Status {
+		status := e.Status.New
+		change.Status, isChanged = &status, true
+	}
+	if e.Priority != nil && e.Priority.New != current.Priority {
+		priority := e.Priority.New
+		change.Priority, isChanged = &priority, true
+	}
+	if e.Labels != nil {
+		change.AddLabels = missingFrom(current.Labels, e.Labels.New)
+		change.RemoveLabels = missingFrom(e.Labels.New, current.Labels)
+		isChanged = isChanged || len(change.AddLabels) > 0 || len(change.RemoveLabels) > 0
+	}
+	return change, isChanged
+}
+
+// updateOnce reads the task id names, refuses the edit with a *ConflictError
+// when an edited field no longer holds its Seen value, and otherwise writes
+// the changes in one write checked against the etag it read. A write that
+// loses to another one in between fails matching store.ErrConflict.
+func updateOnce(
+	ctx context.Context,
+	data *store.Store,
+	id string,
+	edit Edit,
+) (Task, error) {
+	issue, err := data.Issue(ctx, id)
+	if err != nil {
+		return Task{}, mapStoreError(err)
+	}
+	current := taskFrom(issue)
+	if stale := edit.staleFields(current); len(stale) > 0 {
+		return Task{}, &ConflictError{Fields: stale, Current: current}
+	}
+
+	change, isChanged := edit.issueUpdate(current, issue.Body)
+	if !isChanged {
+		return current, nil
+	}
+	change.IfMatch = issue.ETag
+	if _, err := data.Update(ctx, issue.ID, change); err != nil {
+		return Task{}, mapStoreError(err)
+	}
+
+	written, err := data.Issue(ctx, issue.ID)
+	if err != nil {
+		return Task{}, mapStoreError(err)
+	}
+	return taskFrom(written), nil
+}
+
+// conflictOnEveryAttempt returns the failure of an edit whose every write
+// lost to another: a *ConflictError naming every edited field with the task
+// as it stands now, or the failure to read it.
+func conflictOnEveryAttempt(
+	ctx context.Context,
+	data *store.Store,
+	id string,
+	edit Edit,
+) error {
+	issue, err := data.Issue(ctx, id)
+	if err != nil {
+		return mapStoreError(err)
+	}
+	return &ConflictError{Fields: edit.fields(), Current: taskFrom(issue)}
+}
+
+// checkOpenStatus fails with ErrInvalid when status is not declared in the
+// store's config or lies in the done or dropped category.
+func checkOpenStatus(ctx context.Context, data *store.Store, status string) error {
+	config, err := data.Config(ctx)
+	if err != nil {
+		return mapStoreError(err)
+	}
+	index := slices.IndexFunc(config.Statuses, func(declared store.Status) bool {
+		return declared.Name == status
+	})
+	if index < 0 {
+		return fmt.Errorf("%w: undeclared status %q", ErrInvalid, status)
+	}
+	category := config.Statuses[index].Category
+	if category == store.CategoryDone || category == store.CategoryDropped {
+		return fmt.Errorf(
+			"%w: status %q closes a task; complete or drop it instead",
+			ErrInvalid,
+			status,
+		)
+	}
+	return nil
+}
+
+// notesEdit returns the body edit that sets the notes of an Issue body to
+// notes and keeps its Log section byte for byte: an append to a blank body,
+// or else one replacement of the whole body.
+func notesEdit(body string, notes string) ([]store.Replacement, []string) {
+	if strings.TrimSpace(body) == "" {
+		return nil, []string{notes}
+	}
+	_, log := splitLog(body)
+	return []store.Replacement{{Old: body, New: bodyOf(notes, log)}}, nil
+}
+
+// bodyOf returns the Issue body holding notes and then the Log section log,
+// shaped as capcom appends a block: the blank line a body opens with after
+// its frontmatter, the notes with a final newline, a blank line, the log.
+func bodyOf(notes string, log string) string {
+	body := ""
+	if notes != "" {
+		body = "\n" + notes + "\n"
+	}
+	if log == "" {
+		return body
+	}
+	return appendBlock(body, log)
+}
+
+// appendBlock appends block to body after a blank line, as capcom's
+// edit.AppendBlock does; a blank body becomes a blank line and the block.
+func appendBlock(body string, block string) string {
+	if strings.TrimSpace(body) == "" {
+		return "\n" + block
+	}
+	if !strings.HasSuffix(body, "\n") {
+		body += "\n"
+	}
+	if !strings.HasSuffix(body, "\n\n") {
+		body += "\n"
+	}
+	return body + block
+}
+
+// isSameLabelSet reports whether first and second hold the same labels,
+// regardless of order and repetition.
+func isSameLabelSet(first []string, second []string) bool {
+	return len(missingFrom(first, second)) == 0 && len(missingFrom(second, first)) == 0
+}
+
+// missingFrom returns the labels of wanted that labels lacks, each once, in
+// wanted's order.
+func missingFrom(labels []string, wanted []string) []string {
+	var missing []string
+	for _, label := range wanted {
+		if !slices.Contains(labels, label) && !slices.Contains(missing, label) {
+			missing = append(missing, label)
+		}
+	}
+	return missing
+}

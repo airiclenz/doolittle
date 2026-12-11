@@ -2,6 +2,8 @@ package task
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/airiclenz/capcom/store"
 )
@@ -22,6 +24,34 @@ var ErrRefused = errors.New("refused")
 
 // ErrUnknownSpace reports a space id the Service's Spaces cannot give.
 var ErrUnknownSpace = errors.New("unknown space")
+
+// ErrConflict reports an edit refused because a field it changes no longer
+// holds the value the caller saw; a *ConflictError carries the details.
+var ErrConflict = errors.New("conflict")
+
+// ConflictError is the failure of an edit whose fields changed since the
+// caller read them. It matches ErrConflict; nothing is written.
+type ConflictError struct {
+	// Fields name the edited fields that changed, as the Field constants do.
+	Fields []string
+
+	// Current is the task as it stands now.
+	Current Task
+}
+
+// Error names the task and the fields that changed.
+func (e *ConflictError) Error() string {
+	return fmt.Sprintf(
+		"task %s changed since it was read: %s",
+		e.Current.ID,
+		strings.Join(e.Fields, ", "),
+	)
+}
+
+// Unwrap returns ErrConflict, so errors.Is matches it.
+func (e *ConflictError) Unwrap() error {
+	return ErrConflict
+}
 
 // mappedError is a failure that matches one of this package's sentinels while
 // reading as its cause, whose message names what failed.

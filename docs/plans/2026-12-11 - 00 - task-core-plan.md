@@ -190,7 +190,11 @@ NOTES (2026-12-11): the bare base is cut to 40 characters (each suffixed candida
 **Commit:** `feat(task): create tasks with generated ids`
 Depends on item 4.
 
-## 6. Task core: update with per-field compare-and-set
+## 6. Task core: update with per-field compare-and-set — ✅ DONE (2026-12-11)
+
+NOTES (2026-12-11): notes are compared and written trimmed of leading and trailing blank lines on both sides (Seen and New), so a client's trailing newline is no spurious conflict and `Get().Notes == New` holds for a New without surrounding blank lines; the title's New is trimmed (blank → ErrInvalid) and its Seen compared exactly.
+
+NOTES (2026-12-11): the status check runs once before the retry loop against the store's config and also refuses an undeclared status with ErrInvalid; field names are exported as `FieldTitle`, `FieldNotes`, `FieldStatus`, `FieldPriority`, `FieldLabels` for `ConflictError.Fields`. After the 5th store conflict a fresh Get supplies `ConflictError.Current`; that path has no test (not provokable without a fault seam).
 
 **What:**
 Recast at the regression check (2026-12-11).
