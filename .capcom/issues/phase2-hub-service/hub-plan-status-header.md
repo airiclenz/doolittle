@@ -16,3 +16,7 @@ A reader of the archive is told the plan never ran.
 
 - Both archived plans' headers state they were executed, with the closeout commit
 - The cause is found: whether /implement-plan's closeout is meant to update the Status line, and if so why it did not
+
+## Log
+
+- 2026-12-11 Airic Lenz: event-stream plan header set to executed (closeout 6ac57e8); the other archived plans still say unexecuted

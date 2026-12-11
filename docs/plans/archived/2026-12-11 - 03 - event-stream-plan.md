@@ -2,7 +2,7 @@
 
 **Goal:** the hub pushes one Server-Sent Event to every connected client after each committed task or proposal write, at `GET /events`, with replay on reconnect and `resync` when it cannot replay. Writers never wait on a client; shutdown never waits on a stream.
 **Date:** 2026-12-11
-**Status:** unexecuted
+**Status:** executed 2026-12-11, all 4 items done (closeout 6ac57e8)
 **sized for:** ~200k-context host
 **base:** fb051a5
 **Closes:** event-stream
