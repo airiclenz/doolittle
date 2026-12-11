@@ -106,7 +106,7 @@ func (s *Service) Update(
 	if err := actor.Validate(); err != nil {
 		return Task{}, err
 	}
-	if err := edit.validate(); err != nil {
+	if err := edit.Validate(); err != nil {
 		return Task{}, err
 	}
 	data, err := s.storeOf(spaceID)
@@ -128,9 +128,10 @@ func (s *Service) Update(
 	return Task{}, conflictOnEveryAttempt(ctx, data, id, edit)
 }
 
-// validate fails with ErrInvalid when the edit names no field, sets a blank
-// title or sets notes holding a Log section.
-func (e Edit) validate() error {
+// Validate fails with ErrInvalid when the edit names no field, sets a blank
+// title or sets notes holding a Log section; Update checks it before reading
+// the task.
+func (e Edit) Validate() error {
 	if len(e.fields()) == 0 {
 		return fmt.Errorf("%w: the edit changes no field", ErrInvalid)
 	}
@@ -167,9 +168,10 @@ func (e Edit) fields() []string {
 	return names
 }
 
-// staleFields returns the names of the edited fields whose value in current
-// is no longer the one the caller saw.
-func (e Edit) staleFields(current Task) []string {
+// StaleFields returns the names of the edited fields whose value in current
+// is no longer the one the caller saw, as the Field constants name them and in
+// Edit's order; nil when every edited field still holds its Seen value.
+func (e Edit) StaleFields(current Task) []string {
 	var names []string
 	if e.Title != nil && e.Title.Seen != current.Title {
 		names = append(names, FieldTitle)
@@ -286,7 +288,7 @@ func updateOnce(
 		return Task{}, mapStoreError(err)
 	}
 	current := taskFrom(issue)
-	if stale := edit.staleFields(current); len(stale) > 0 {
+	if stale := edit.StaleFields(current); len(stale) > 0 {
 		return Task{}, &ConflictError{Fields: stale, Current: current}
 	}
 

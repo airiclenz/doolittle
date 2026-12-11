@@ -87,7 +87,10 @@ internal/tasktools/catalogue_test.go — wantCatalogue; internal/tasktools/read_
 - `go vet ./internal/task/... ./internal/tasktools/...`
 **Commit:** `feat(tasktools): list areas and projects for the AI`
 
-## 3. Proposal format and the job's draft
+## 3. Proposal format and the job's draft — ✅ DONE (2026-12-11)
+NOTES (2026-12-11): Draft also checks refs in Move's seenParent (beyond the listed Task, Parent, Dep and Create.Parent), so a move seen under an unissued `@new-<n>` is refused like the rest.
+NOTES (2026-12-11): added `Draft.SpaceID()` so the space NewDraft stores is reachable (item 4 builds the Proposal from the draft); refs are accepted only in the exact form Create returns (`@new-01`, `@new-0` refused).
+NOTES (2026-12-11): a Change records a copy of the given NewTask/Edit; `Changes()` copies the slice only, so Create/Edit pointers are shared with the draft and documented as not to be modified.
 
 **What:** Recast at the regression check (2026-12-11).
 **Goal:** package `internal/proposal` defines a proposal (an ordered list of changes, each one `task.Service` write with the values the AI saw) and a `Draft` an AI job records changes into, safe for concurrent use and reachable from the job's context.
