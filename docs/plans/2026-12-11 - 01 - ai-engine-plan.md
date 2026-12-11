@@ -210,7 +210,11 @@ Resolve and check the `api_key_env` variable before `space.OpenAll`, so an unset
 **Commit:** `feat(hub): start the assistant from the ai config`
 Depends on items 1 and 7.
 
-## 9. Latency probe the owner runs against the real model server
+## 9. Latency probe the owner runs against the real model server — ✅ DONE (2026-12-11)
+
+NOTES (2026-12-11): `Result.FirstOutput` is measured from the start of the session (after the queue wait and the pre-run probe), while the probe's time to first answer text and total time are measured from the `Run` call; the log line names both origins. The first answer text is the first streamed chunk, which may be the preamble of a reply that ends in tool calls (as `Job.Stream` documents).
+NOTES (2026-12-11): projects are seeded as two inbox tasks with five child tasks each (`task.Service.Create` has no top-level project placement), giving 8 loose + 2 project + 10 child = 20 tasks; every third task gets a due date relative to today. The capture job runs under the default Approver, so its write tools are refused as the hub would refuse them.
+NOTES (2026-12-11): the probe was never run against a model server; its seeding path was smoke-run only against a closed loopback port (jobs failed fast with ErrUnavailable, seeding succeeded).
 
 **What:**
 **Goal:** `go test ./internal/assistant/ -run TestLatencyProbe -v` skips unless `HUB_AI_PROBE_ENDPOINT` is set; when set it runs a capture-style job (effort `low`) and a plan-style job (effort `high`) with the real tools over a seeded temp space against that server and logs time to first token and total time for each; it asserts nothing about timing.

@@ -61,6 +61,9 @@ type Job struct {
 type Result struct {
 	// Text is the AI's final answer: the text of the reply that ended the exchange.
 	Text string
+	// FirstOutput is how long after the session started the model sent its first output,
+	// reasoning or answer text; zero when it sent none.
+	FirstOutput time.Duration
 }
 
 // settings are the model server settings a session runs against.
@@ -90,7 +93,7 @@ func runSession(
 		// A nil registry would let apogee fall back to its own built-in tools.
 		tools = apogee.NewToolRegistry()
 	}
-	sink := &sessionSink{stream: job.Stream}
+	sink := &sessionSink{stream: job.Stream, started: time.Now()}
 	agent, err := apogee.New(sessionConfig(server, job.Kind, tools, approver, sink))
 	if err != nil {
 		return Result{}, fmt.Errorf("start session: %w", err)
@@ -132,19 +135,25 @@ func sessionConfig(
 }
 
 // sessionSink collects what a session reports: it forwards visible text to the job's
-// stream and keeps the final answer and the last fault text.
+// stream and keeps the time to the first output, the final answer and the last fault text.
 type sessionSink struct {
 	stream func(text string)
+	// started is when the session began; firstOutput is measured from it.
+	started time.Time
 
-	mu     sync.Mutex
-	answer string
-	fault  string
+	mu          sync.Mutex
+	firstOutput time.Duration
+	answer      string
+	fault       string
 }
 
 // Emit receives one apogee event.
 func (s *sessionSink) Emit(event apogee.Event) {
 	switch e := event.(type) {
+	case apogee.ReasoningEvent:
+		s.markOutput()
 	case apogee.TokenEvent:
+		s.markOutput()
 		if s.stream != nil {
 			s.stream(e.Text)
 		}
@@ -156,6 +165,15 @@ func (s *sessionSink) Emit(event apogee.Event) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.fault = e.Err
+	}
+}
+
+// markOutput records the time to the first output; later calls keep it.
+func (s *sessionSink) markOutput() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.firstOutput == 0 {
+		s.firstOutput = max(time.Since(s.started), time.Nanosecond)
 	}
 }
 
@@ -185,5 +203,5 @@ func (s *sessionSink) outcome(
 		}
 		return Result{}, fmt.Errorf("%w: %s", errUpstream, fault)
 	}
-	return Result{Text: s.answer}, nil
+	return Result{Text: s.answer, FirstOutput: s.firstOutput}, nil
 }

@@ -113,6 +113,37 @@ func TestRunSession_StreamedTextReachesResultAndStream(t *testing.T) {
 	}
 }
 
+func TestRunSession_StreamedTurnSetsFirstOutput(t *testing.T) {
+	t.Parallel()
+	server := fakellm.New(t, testModel, fakellm.Turn{Text: "ok"})
+	started := time.Now()
+
+	result, err := runSession(context.Background(), testSettings(server), captureJob(), nil, allowAll{})
+
+	if err != nil {
+		t.Fatalf("runSession: %v", err)
+	}
+	if result.FirstOutput <= 0 || result.FirstOutput > time.Since(started) {
+		t.Errorf("Result.FirstOutput = %v, want a positive duration within the run", result.FirstOutput)
+	}
+}
+
+func TestSessionSink_FirstReasoningSetsFirstOutput(t *testing.T) {
+	t.Parallel()
+	sink := &sessionSink{started: time.Now()}
+
+	sink.Emit(apogee.ReasoningEvent{Text: "thinking"})
+	first := sink.firstOutput
+	sink.Emit(apogee.TokenEvent{Text: "answer"})
+
+	if first <= 0 {
+		t.Fatalf("firstOutput after a ReasoningEvent = %v, want a positive duration", first)
+	}
+	if sink.firstOutput != first {
+		t.Errorf("firstOutput = %v after a later TokenEvent, want it kept at %v", sink.firstOutput, first)
+	}
+}
+
 func TestRunSession_CancelledContextEndsWithItsError(t *testing.T) {
 	t.Parallel()
 	server := fakellm.New(t, testModel)
