@@ -8,6 +8,7 @@ package timefield
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -27,6 +28,20 @@ const dateLayout = "2006-01-02"
 // localDateTimeLayout is an RFC 3339 date-time without its offset, parsed
 // only to tell the caller that an offset is missing.
 const localDateTimeLayout = "2006-01-02T15:04:05"
+
+// localDateTimePattern is the strict RFC 3339 shape of a date-time without its
+// offset: two digits for every field but the year and a '.' before any
+// fractional seconds.
+const localDateTimePattern = `\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?`
+
+// dateTimeShape and localDateTimeShape hold a date-time to RFC 3339's shape,
+// with and without its offset; time.Parse checks only the ranges of the
+// fields, and with time.RFC3339 it also accepts a one-digit hour, a ',' before
+// fractional seconds and an offset of 24 hours or 60 minutes (go.dev/issue/54580).
+var (
+	dateTimeShape      = regexp.MustCompile(`^` + localDateTimePattern + `(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$`)
+	localDateTimeShape = regexp.MustCompile(`^` + localDateTimePattern + `$`)
+)
 
 // rulePrefix is the iCalendar property name a Rule must not carry.
 const rulePrefix = "RRULE:"
@@ -81,11 +96,11 @@ type Moment struct {
 	isDate bool
 }
 
-// ParseMoment parses text as an ISO 8601 date (2006-01-02) or an RFC 3339
-// date-time with an explicit offset (Z included, fractional seconds allowed).
-// It refuses everything else, a date-time without an offset and text over
-// capcom's 1 KiB ext value limit among them, with an error that wraps
-// ErrInvalid.
+// ParseMoment parses text as an ISO 8601 date (2006-01-02) or a strict RFC 3339
+// date-time with an explicit offset (Z included, fractional seconds after a
+// '.' allowed, an offset from -23:59 to +23:59). It refuses everything else, a
+// date-time without an offset and text over capcom's 1 KiB ext value limit
+// among them, with an error that wraps ErrInvalid.
 func ParseMoment(text string) (Moment, error) {
 	if err := checkLength(text); err != nil {
 		return Moment{}, err
@@ -96,11 +111,20 @@ func ParseMoment(text string) (Moment, error) {
 	}
 
 	if at, err := time.Parse(time.RFC3339, text); err == nil {
+		if !dateTimeShape.MatchString(text) {
+			return Moment{}, fmt.Errorf(
+				"%w: %q: a date-time needs a two-digit hour, a '.' before fractional seconds and an offset of Z or ±hh:mm with hh 00-23 and mm 00-59",
+				ErrInvalid,
+				text,
+			)
+		}
 		return Moment{text: text, at: at}, nil
 	}
 
-	if _, err := time.Parse(localDateTimeLayout, text); err == nil {
-		return Moment{}, fmt.Errorf("%w: %q: a date-time needs an offset, such as Z or +01:00", ErrInvalid, text)
+	if localDateTimeShape.MatchString(text) {
+		if _, err := time.Parse(localDateTimeLayout, text); err == nil {
+			return Moment{}, fmt.Errorf("%w: %q: a date-time needs an offset, such as Z or +01:00", ErrInvalid, text)
+		}
 	}
 	return Moment{}, fmt.Errorf(
 		"%w: %q is neither a date (2006-01-02) nor a date-time with an offset (2006-01-02T15:04:05+01:00)",

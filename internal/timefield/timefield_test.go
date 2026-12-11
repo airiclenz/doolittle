@@ -18,6 +18,7 @@ func TestParseMoment_Valid(t *testing.T) {
 		{name: "date-time with a positive offset", text: "2026-12-24T10:00:00+05:30"},
 		{name: "date-time with a negative offset", text: "2026-12-24T10:00:00-08:00"},
 		{name: "date-time with fractional seconds", text: "2026-12-24T10:00:00.123456789Z"},
+		{name: "date-time with the largest offset", text: "2026-12-24T10:00:00+23:59"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -51,6 +52,12 @@ func TestParseMoment_Invalid(t *testing.T) {
 		{name: "date with trailing text", text: "2026-12-24x"},
 		{name: "leading space", text: " 2026-12-24"},
 		{name: "words", text: "tomorrow"},
+		{name: "comma before fractional seconds", text: "2026-12-24T10:00:00,5Z"},
+		{name: "comma before fractional seconds with an offset", text: "2026-12-24T10:00:00,123+01:00"},
+		{name: "offset hour 24", text: "2026-12-24T10:00:00+24:00"},
+		{name: "negative offset hour 24", text: "2026-12-24T10:00:00-24:00"},
+		{name: "offset minute 60", text: "2026-12-24T10:00:00+23:60"},
+		{name: "single-digit hour", text: "2026-12-24T1:00:00Z"},
 		{name: "over 1 KiB", text: "2026-12-24" + strings.Repeat(" ", maxValueBytes)},
 	}
 	for _, tt := range tests {
@@ -73,6 +80,22 @@ func TestParseMoment_NoOffset_SaysOffsetIsMissing(t *testing.T) {
 
 	if err == nil || !strings.Contains(err.Error(), "needs an offset") {
 		t.Errorf("ParseMoment() = %v, want an error naming the missing offset", err)
+	}
+}
+
+func TestParseMoment_NoOffsetOutsideStrictShape_NotToldOffsetIsMissing(t *testing.T) {
+	t.Parallel()
+	texts := []string{"2026-12-24T10:00:00,5", "2026-12-24T1:00:00"}
+	for _, text := range texts {
+		t.Run(text, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := ParseMoment(text)
+
+			if !errors.Is(err, ErrInvalid) || strings.Contains(err.Error(), "needs an offset") {
+				t.Errorf("ParseMoment(%q) = %v, want ErrInvalid not naming the offset", text, err)
+			}
+		})
 	}
 }
 
