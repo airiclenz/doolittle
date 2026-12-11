@@ -18,3 +18,4 @@ belongs in the capcom repository: confirm with the owner before filing it there.
 - 2026-12-10 Airic Lenz: capcom extension-field is delivered: header key ext, string values only, store format 8 (commit 95f4bf2, not yet tagged). See Notes d18-time-fields-ext and task-model.
 - 2026-12-10 Airic Lenz: Owner decided 2026-12-10: wait for capcom's next tagged release (after 0.18.0) and pin it; do not pin commit 95f4bf2.
 - 2026-12-11 Airic Lenz: Unparked: capcom v0.19.0 is tagged and pinned (contains store.Init, 95f4bf2).
+- 2026-12-11 Airic Lenz: Plan 2026-12-11 - 00 - task-core-plan (6d8cdc9) landed internal/timefield and due/start/recur in the ext map on create, read and update. Left open: ParseMoment uses Go's lenient time.RFC3339 parse and stores text outside strict RFC 3339 verbatim (a comma fraction, an offset of +24:00).
