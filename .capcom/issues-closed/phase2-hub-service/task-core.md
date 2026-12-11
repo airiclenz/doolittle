@@ -1,11 +1,13 @@
 ---
 title: "Task core: the operation layer backed by capcom, with tests"
-status: open
+status: done
 type: task
 priority: 2
 labels: [hub]
 deps: [define-task-model, q5-capcom-go-packages]
 created: 2026-12-10T12:20:36Z
+closed: 2026-12-11T08:26:16Z
+reason: task-core plan (6d8cdc9) plus create-log-heading fix (2f32a72)
 ---
 
 The single operation layer from the Note `d8-one-operation-layer`. Keep "who is
