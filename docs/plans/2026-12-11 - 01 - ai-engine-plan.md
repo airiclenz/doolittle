@@ -190,7 +190,10 @@ A probe ended by its own ctx (`ctx.Err() != nil`) records and logs nothing and r
 **Commit:** `feat(assistant): report AI status and fail fast when the model server is down`
 Depends on item 6.
 
-## 8. Start the assistant with the hub
+## 8. Start the assistant with the hub — ✅ DONE (2026-12-11)
+
+NOTES (2026-12-11): TestRunAICheckOutlivesCancel uses a plain httptest server whose model list answers after 300 ms instead of internal/fakellm: fakellm's model list never delays, so a fakellm-backed test passes even with the first-Check wait removed; the slow stand-in is loopback-only and is the test that fails when run stops waiting for the first probe.
+NOTES (2026-12-11): the key check (apiKeyOf) runs after config load and logger setup but before signal.NotifyContext and space.OpenAll; an unset or empty variable fails with "ai.api_key_env: environment variable <NAME> is unset or empty", never the value.
 
 **What:** Recast at the regression check (2026-12-11).
 **Goal:** `doolittle` builds the assistant from the `ai:` block at start, logs its status, and closes it on shutdown; without the block it logs `ai disabled` and runs; with the model server down it logs `ai unavailable` and still serves; `api_key_env` naming an unset or empty variable stops start with exit 1 and a message naming the variable.

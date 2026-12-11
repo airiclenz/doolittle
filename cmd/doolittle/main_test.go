@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/airiclenz/doolittle/internal/fakellm"
 )
 
 // startupTimeout bounds how long a test waits for the hub to begin serving.
@@ -200,6 +203,153 @@ func TestRunRefusedSpace(t *testing.T) {
 	}
 }
 
+// fakeModel is the model the fake model server advertises.
+const fakeModel = "test-model"
+
+func TestRunAIAvailable(t *testing.T) {
+	t.Parallel()
+	fake := fakellm.New(t, fakeModel)
+	address := freeAddress(t)
+	configPath := writeConfig(t, listenConfig(t, address, "info")+aiBlock(fake.URL(), ""))
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	var stderr bytes.Buffer
+	done := startHub(ctx, configPath, &stderr)
+	waitForHealth(t, address)
+
+	cancel()
+
+	code := waitForExit(t, done)
+	log := stderr.String()
+	if code != exitOK || countLinesContaining(log, `msg="ai available"`) != 1 || strings.Contains(log, "ai unavailable") {
+		t.Fatalf("got %d %q, want %d, one ai available line and no ai unavailable", code, log, exitOK)
+	}
+}
+
+// slowProbeDelay is how long the slow model server takes to answer its model
+// list: long enough that the hub stops serving first, well within the probe's
+// own timeout.
+const slowProbeDelay = 300 * time.Millisecond
+
+func TestRunAICheckOutlivesCancel(t *testing.T) {
+	t.Parallel()
+	slowServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(slowProbeDelay)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(slowServer.Close)
+	address := freeAddress(t)
+	configPath := writeConfig(t, listenConfig(t, address, "info")+aiBlock(slowServer.URL, ""))
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	var stderr bytes.Buffer
+	done := startHub(ctx, configPath, &stderr)
+	waitForHealth(t, address)
+
+	cancel()
+
+	code := waitForExit(t, done)
+	log := stderr.String()
+	if code != exitOK || countLinesContaining(log, `msg="ai available"`) != 1 || strings.Contains(log, "ai unavailable") {
+		t.Fatalf("got %d %q, want %d, one ai available line and no ai unavailable", code, log, exitOK)
+	}
+}
+
+func TestRunAIUnavailable(t *testing.T) {
+	t.Parallel()
+	fake := fakellm.New(t, fakeModel)
+	fake.Stop()
+	address := freeAddress(t)
+	configPath := writeConfig(t, listenConfig(t, address, "info")+aiBlock(fake.URL(), ""))
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	var stderr bytes.Buffer
+	done := startHub(ctx, configPath, &stderr)
+	waitForHealth(t, address)
+
+	cancel()
+
+	code := waitForExit(t, done)
+	log := stderr.String()
+	if code != exitOK || countLinesContaining(log, `msg="ai unavailable"`) != 1 || strings.Contains(log, "ai available") {
+		t.Fatalf("got %d %q, want %d, one ai unavailable line and no ai available", code, log, exitOK)
+	}
+}
+
+func TestRunAIDisabled(t *testing.T) {
+	t.Parallel()
+	address := freeAddress(t)
+	configPath := writeConfig(t, listenConfig(t, address, "info"))
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	var stderr bytes.Buffer
+	done := startHub(ctx, configPath, &stderr)
+	waitForHealth(t, address)
+
+	cancel()
+
+	code := waitForExit(t, done)
+	if code != exitOK || countLinesContaining(stderr.String(), `msg="ai disabled"`) != 1 {
+		t.Fatalf("got %d %q, want %d and one ai disabled line", code, stderr.String(), exitOK)
+	}
+}
+
+// TestRunAPIKeyMissing sets environment variables, so it must not run in
+// parallel: no t.Parallel.
+func TestRunAPIKeyMissing(t *testing.T) {
+	const keyVariable = "HUB_TEST_MISSING_API_KEY"
+	tests := map[string]bool{
+		"unset": false,
+		"empty": true,
+	}
+	for name, isSet := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(keyVariable, "")
+			if !isSet {
+				if err := os.Unsetenv(keyVariable); err != nil {
+					t.Fatalf("unset %s: %v", keyVariable, err)
+				}
+			}
+			spacePath := filepath.Join(t.TempDir(), "home")
+			document := spaceConfig(freeAddress(t), "home", spacePath) + aiBlock("http://127.0.0.1:1", keyVariable)
+			configPath := writeConfig(t, document)
+			var stderr bytes.Buffer
+
+			code := run(context.Background(), []string{"-config", configPath}, &stderr)
+
+			if code != exitFailure || !strings.Contains(stderr.String(), keyVariable) {
+				t.Fatalf("got %d %q, want %d and a message naming %s", code, stderr.String(), exitFailure, keyVariable)
+			}
+			if _, err := os.Stat(spacePath); !os.IsNotExist(err) {
+				t.Errorf("space path %s: got %v, want it not created", spacePath, err)
+			}
+		})
+	}
+}
+
+// TestRunAPIKeyNotLogged sets an environment variable, so it must not run in
+// parallel: no t.Parallel.
+func TestRunAPIKeyNotLogged(t *testing.T) {
+	const keyVariable = "HUB_TEST_API_KEY"
+	const apiKey = "secret-key-value-4711"
+	t.Setenv(keyVariable, apiKey)
+	fake := fakellm.New(t, fakeModel)
+	address := freeAddress(t)
+	configPath := writeConfig(t, listenConfig(t, address, "debug")+aiBlock(fake.URL(), keyVariable))
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	var stderr bytes.Buffer
+	done := startHub(ctx, configPath, &stderr)
+	waitForHealth(t, address)
+
+	cancel()
+
+	code := waitForExit(t, done)
+	if code != exitOK || strings.Contains(stderr.String(), apiKey) {
+		t.Fatalf("got %d %q, want %d and no line carrying the API key", code, stderr.String(), exitOK)
+	}
+}
+
 // requireGit skips the test when the git binary is not installed: the hub
 // needs it to create a space.
 func requireGit(t *testing.T) {
@@ -249,6 +399,16 @@ func listenConfig(t *testing.T, address, levelName string) string {
 // space id at spacePath.
 func spaceConfig(address, id, spacePath string) string {
 	return fmt.Sprintf("listen: [%q]\nspaces:\n  - id: %s\n    path: %q\n", address, id, spacePath)
+}
+
+// aiBlock returns an ai block for a config document with endpoint and, when
+// keyVariable is not empty, an api_key_env naming it.
+func aiBlock(endpoint, keyVariable string) string {
+	block := fmt.Sprintf("ai:\n  endpoint: %q\n", endpoint)
+	if keyVariable != "" {
+		block += fmt.Sprintf("  api_key_env: %s\n", keyVariable)
+	}
+	return block
 }
 
 // startHub runs the command with configPath in the background and returns a
