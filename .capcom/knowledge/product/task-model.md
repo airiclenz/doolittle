@@ -28,9 +28,13 @@ capcom's `ext` map holds strings only and never reads them (limits in Note
 `building-blocks`), so the hub parses and validates these values itself. `due`, `start` and
 `recur` are this project's key names; tested in a throwaway store, capcom writes
 `ext: {due: 2026-12-24, recur: FREQ=WEEKLY;BYDAY=MO}` back unchanged.
-Proposed formats, to confirm in `implement-time-fields`: `due` and `start` as an ISO 8601
-date (`2026-12-24`) or an RFC 3339 date-time with offset when a time of day matters;
-`recur` as an RFC 5545 RRULE string (`FREQ=WEEKLY;BYDAY=MO`).
+Formats, as implemented in `internal/timefield` and carried by `internal/task`: `due` and
+`start` hold an ISO 8601 date (`2026-12-24`) or an RFC 3339 date-time with an explicit offset
+when a time of day matters (one without an offset is refused); `recur` holds an RFC 5545 RRULE
+string (`FREQ=WEEKLY;BYDAY=MO`, no `RRULE:` prefix), kept as text after a syntax check (known
+part names, `FREQ` required, not both `UNTIL` and `COUNT`). Each value is kept verbatim and is
+at most 1 KiB. A stored value that does not parse is left out of the task and named in its
+`InvalidExt`, never an error.
 
 ## capcom fields the model reads but does not edit
 
@@ -53,8 +57,11 @@ date (`2026-12-24`) or an RFC 3339 date-time with offset when a time of day matt
 
 capcom never generates an id; the caller chooses a kebab slug of 1 to 4 words, at most 40
 characters, unique across the whole tree including closed Issues and aliases. A personal
-task has no natural id, so the hub makes one: the first three words of the title, lowercased
-and reduced to `a-z0-9`, cut to 37 characters, with a numeric suffix (`-2`, `-3` ...) when
-taken. The suffix counts as a word (verified: `buy-milk-and-eggs-2` is refused as 5 words),
-hence three words, not four. A title with no usable word gets `task-<n>`. Recurring tasks and years of closed
+task has no natural id, so the hub makes one (`internal/task/id.go`): the first three words of
+the title that still hold a character once lowercased and reduced to `a-z0-9`, joined with `-`.
+The bare base is cut to 40 characters; when it is taken, a numeric suffix (`-2`, `-3` ...) is
+added and the base is cut to 40 minus the suffix's length, so every candidate stays within 40
+(trailing `-` trimmed after each cut). The suffix counts as a word (verified:
+`buy-milk-and-eggs-2` is refused as 5 words), hence three words, not four. A title with no
+usable word gets `task-<n>`, always suffixed, from `task-1`. Recurring tasks and years of closed
 tasks make collisions common, so the suffix path is the normal case, not an edge case.
