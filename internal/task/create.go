@@ -23,7 +23,8 @@ type NewTask struct {
 	// stored trimmed.
 	Title string
 
-	// Notes is the task's markdown body; "" leaves it empty.
+	// Notes is the task's markdown body; "" leaves it empty. It must not hold
+	// a "## Log" line outside a fenced code block, which would open the Log.
 	Notes string
 
 	// Priority runs from 0, the most urgent, to 4; nil takes 2.
@@ -47,10 +48,10 @@ type NewTask struct {
 // actor and returns it as written. Its id is generated from the title: the
 // first three usable words, with a numeric suffix when that id is taken. It
 // writes no Log entry. It fails with ErrUnknownSpace for an unknown space,
-// with ErrInvalid for an invalid actor, a blank title or a value the store
-// does not accept, with ErrNotFound for a parent that names no task or
-// several, and with ErrRefused when the store refuses the write; nothing is
-// written then.
+// with ErrInvalid for an invalid actor, a blank title, notes holding a
+// "## Log" line outside a fenced code block or a value the store does not
+// accept, with ErrNotFound for a parent that names no task or several, and
+// with ErrRefused when the store refuses the write; nothing is written then.
 func (s *Service) Create(
 	ctx context.Context,
 	spaceID string,
@@ -63,6 +64,9 @@ func (s *Service) Create(
 	title := strings.TrimSpace(spec.Title)
 	if title == "" {
 		return Task{}, fmt.Errorf("%w: a task needs a title", ErrInvalid)
+	}
+	if err := validateNotes(spec.Notes); err != nil {
+		return Task{}, err
 	}
 	data, err := s.storeOf(spaceID)
 	if err != nil {

@@ -252,6 +252,19 @@ func notesOf(body string) string {
 	return trimBlankLines(rest)
 }
 
+// validateNotes fails with ErrInvalid when notes hold a Log section, which
+// would be read back as the task's Log and hide the text after it.
+func validateNotes(notes string) error {
+	if _, log := splitLog(notes); log != "" {
+		return fmt.Errorf(
+			"%w: notes cannot hold a %q line outside a fenced code block",
+			ErrInvalid,
+			logHeading,
+		)
+	}
+	return nil
+}
+
 // splitLog cuts body in two as capcom's Issue.SplitLog does: everything
 // outside its Log section, and the section itself. The section opens at the
 // first logHeading line outside a fenced code block and runs to the next

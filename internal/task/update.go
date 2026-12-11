@@ -138,13 +138,7 @@ func (e Edit) validate() error {
 		return fmt.Errorf("%w: a task needs a title", ErrInvalid)
 	}
 	if e.Notes != nil {
-		if _, log := splitLog(e.Notes.New); log != "" {
-			return fmt.Errorf(
-				"%w: notes cannot hold a %q line outside a fenced code block",
-				ErrInvalid,
-				logHeading,
-			)
-		}
+		return validateNotes(e.Notes.New)
 	}
 	return nil
 }

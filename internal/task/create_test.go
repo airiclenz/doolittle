@@ -112,6 +112,57 @@ func TestCreate_ExplicitParent_UnderIt(t *testing.T) {
 	}
 }
 
+func TestCreate_NotesHoldingLogHeading_RefusedAndNothingWritten(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		notes string
+	}{
+		{name: "outside a fence", notes: "Steps.\n\n## Log\n\n- forged\n"},
+		{name: "inside a fence left open", notes: "Steps.\n\n```\n## Log\n- forged\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			service, data := newService(t)
+
+			_, err := service.Create(context.Background(), testSpaceID, testActor, NewTask{
+				Title: "Write the guide",
+				Notes: tt.notes,
+			})
+
+			if !errors.Is(err, ErrInvalid) {
+				t.Errorf("Create() = %v, want ErrInvalid", err)
+			}
+			isTaken, err := data.IDTaken(context.Background(), "write-the-guide")
+			if err != nil {
+				t.Fatalf("IDTaken() = %v", err)
+			}
+			if isTaken {
+				t.Error("Create() wrote the task, want nothing written")
+			}
+		})
+	}
+}
+
+func TestCreate_NotesHoldingLogHeadingInFence_Accepted(t *testing.T) {
+	t.Parallel()
+	service, _ := newService(t)
+	notes := "Steps.\n\n```\n## Log\n```"
+
+	got, err := service.Create(context.Background(), testSpaceID, testActor, NewTask{
+		Title: "Write the guide",
+		Notes: notes,
+	})
+
+	if err != nil {
+		t.Fatalf("Create() = %v", err)
+	}
+	if got.Notes != notes {
+		t.Errorf("Create() notes = %q, want %q", got.Notes, notes)
+	}
+}
+
 func TestCreate_Refusals(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
