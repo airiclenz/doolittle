@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/airiclenz/capcom/store"
+
+	"github.com/airiclenz/doolittle/internal/timefield"
 )
 
 // The names a ConflictError gives the fields of an Edit.
@@ -17,6 +19,9 @@ const (
 	FieldStatus   = "status"
 	FieldPriority = "priority"
 	FieldLabels   = "labels"
+	FieldDue      = "due"
+	FieldStart    = "start"
+	FieldRecur    = "recur"
 )
 
 // maxUpdateAttempts is how often Update writes before a store conflict on
@@ -54,6 +59,26 @@ type Edit struct {
 
 	// Labels changes the labels, compared as sets.
 	Labels *Change[[]string]
+
+	// Due changes the due value, compared with timefield.Moment's Equal; nil,
+	// or the zero Moment, holds no value, so a New holding none unsets it. A
+	// value Task.InvalidExt lists reads as none and is unset by such a New.
+	Due *Change[*timefield.Moment]
+
+	// Start changes the start value as Due changes the due value.
+	Start *Change[*timefield.Moment]
+
+	// Recur changes the recurrence rule, compared with timefield.Rule's
+	// Equal; a New holding none unsets it, an invalid stored value included.
+	Recur *Change[*timefield.Rule]
+}
+
+// extEdit is the edit of one time field in the ext map: its key, the text to
+// set, "" to unset it, and whether the field already holds that value.
+type extEdit struct {
+	key    string
+	text   string
+	isHeld bool
 }
 
 // Update applies edit to the task id names in the space spaceID on behalf of
@@ -66,7 +91,8 @@ type Edit struct {
 // invalid actor, an edit naming no field, a blank title, notes holding a Log
 // heading, a done, dropped or undeclared status or a value the store does not
 // accept, with ErrNotFound when nothing, or more than one task, answers to
-// id, with ErrRefused when the store refuses the write, and with a
+// id, with ErrRefused when the store refuses the write, a time field
+// included when the store's format admits no ext map, and with a
 // *ConflictError naming the edited fields that no longer hold their Seen
 // value, or every edited field when the task kept changing under all
 // maxUpdateAttempts writes. Nothing is written then.
@@ -134,6 +160,9 @@ func (e Edit) fields() []string {
 		{FieldStatus, e.Status != nil},
 		{FieldPriority, e.Priority != nil},
 		{FieldLabels, e.Labels != nil},
+		{FieldDue, e.Due != nil},
+		{FieldStart, e.Start != nil},
+		{FieldRecur, e.Recur != nil},
 	}
 	var names []string
 	for _, candidate := range candidates {
@@ -162,6 +191,15 @@ func (e Edit) staleFields(current Task) []string {
 	}
 	if e.Labels != nil && !isSameLabelSet(e.Labels.Seen, current.Labels) {
 		names = append(names, FieldLabels)
+	}
+	if e.Due != nil && !equalExt(e.Due.Seen, current.Due) {
+		names = append(names, FieldDue)
+	}
+	if e.Start != nil && !equalExt(e.Start.Seen, current.Start) {
+		names = append(names, FieldStart)
+	}
+	if e.Recur != nil && !equalExt(e.Recur.Seen, current.Recur) {
+		names = append(names, FieldRecur)
 	}
 	return names
 }
@@ -193,7 +231,50 @@ func (e Edit) issueUpdate(current Task, body string) (store.IssueUpdate, bool) {
 		change.RemoveLabels = missingFrom(e.Labels.New, current.Labels)
 		isChanged = isChanged || len(change.AddLabels) > 0 || len(change.RemoveLabels) > 0
 	}
+	for _, edit := range e.extEdits(current) {
+		isInvalid := slices.Contains(current.InvalidExt, edit.key)
+		switch {
+		case edit.isHeld && !isInvalid:
+			continue
+		case edit.text == "":
+			change.UnsetExt = append(change.UnsetExt, edit.key)
+		default:
+			if change.SetExt == nil {
+				change.SetExt = make(map[string]string)
+			}
+			change.SetExt[edit.key] = edit.text
+		}
+		isChanged = true
+	}
 	return change, isChanged
+}
+
+// extEdits returns the edits of the time fields the edit changes, in Edit's
+// order, each marked held when current already holds its New value.
+func (e Edit) extEdits(current Task) []extEdit {
+	var edits []extEdit
+	if e.Due != nil {
+		edits = append(edits, extEdit{
+			key:    extDue,
+			text:   extText(e.Due.New),
+			isHeld: equalExt(e.Due.New, current.Due),
+		})
+	}
+	if e.Start != nil {
+		edits = append(edits, extEdit{
+			key:    extStart,
+			text:   extText(e.Start.New),
+			isHeld: equalExt(e.Start.New, current.Start),
+		})
+	}
+	if e.Recur != nil {
+		edits = append(edits, extEdit{
+			key:    extRecur,
+			text:   extText(e.Recur.New),
+			isHeld: equalExt(e.Recur.New, current.Recur),
+		})
+	}
+	return edits
 }
 
 // updateOnce reads the task id names, refuses the edit with a *ConflictError

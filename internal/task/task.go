@@ -5,6 +5,7 @@
 package task
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/airiclenz/capcom/store"
 
 	"github.com/airiclenz/doolittle/internal/space"
+	"github.com/airiclenz/doolittle/internal/timefield"
 )
 
 // Spaces gives the open space a space id names; *space.Set satisfies it.
@@ -41,8 +43,16 @@ func (s *Service) storeOf(spaceID string) (*store.Store, error) {
 	return opened.Store, nil
 }
 
-// Summary is a task as a list shows it: every field of a Task but its notes
-// and its etag.
+// The keys of an Issue's ext map that hold a task's time fields.
+const (
+	extDue   = "due"
+	extStart = "start"
+	extRecur = "recur"
+)
+
+// Summary is a task as a list shows it: every field of a Task but its notes,
+// its time fields and its etag. It carries no time fields because the store
+// lists Issues without their ext map.
 type Summary struct {
 	// ID is the task's id, unique in its space.
 	ID string
@@ -91,6 +101,22 @@ type Task struct {
 	// leading and trailing blank lines and carrying no final newline.
 	Notes string
 
+	// Due is when the task is due; nil when it has no valid due value.
+	Due *timefield.Moment
+
+	// Start is when work on the task can start; nil when it has no valid
+	// start value.
+	Start *timefield.Moment
+
+	// Recur is the task's recurrence rule; nil when it has no valid recur
+	// value.
+	Recur *timefield.Rule
+
+	// InvalidExt names the time fields, by their ext keys due, start and
+	// recur, whose stored value does not parse; that field is nil. An Update
+	// whose New is nil clears such a value.
+	InvalidExt []string
+
 	// ETag identifies the content the task was read with; a later write
 	// passes it to detect a change made in between.
 	ETag string
@@ -105,9 +131,10 @@ type Node struct {
 	Children []Node
 }
 
-// taskFrom converts an Issue read in full to a Task, copying its slices.
+// taskFrom converts an Issue read in full to a Task, copying its slices and
+// parsing its time fields from its ext map.
 func taskFrom(issue store.Issue) Task {
-	return Task{
+	task := Task{
 		Summary: Summary{
 			ID:         issue.ID,
 			ParentID:   issue.ParentID,
@@ -125,6 +152,52 @@ func taskFrom(issue store.Issue) Task {
 		Notes: notesOf(issue.Body),
 		ETag:  issue.ETag,
 	}
+	task.Due = extValue(issue.Ext, extDue, timefield.ParseMoment, &task.InvalidExt)
+	task.Start = extValue(issue.Ext, extStart, timefield.ParseMoment, &task.InvalidExt)
+	task.Recur = extValue(issue.Ext, extRecur, timefield.ParseRule, &task.InvalidExt)
+	return task
+}
+
+// extValue parses the value ext holds under key with parse. It returns nil
+// when ext has no such key, and nil after appending key to invalid when the
+// value does not parse.
+func extValue[T any](
+	ext map[string]string,
+	key string,
+	parse func(string) (T, error),
+	invalid *[]string,
+) *T {
+	text, isSet := ext[key]
+	if !isSet {
+		return nil
+	}
+	value, err := parse(text)
+	if err != nil {
+		*invalid = append(*invalid, key)
+		return nil
+	}
+	return &value
+}
+
+// extText returns a time field's value as its ext key holds it; "" for nil
+// and for the zero value, which hold no value.
+func extText[T fmt.Stringer](value *T) string {
+	if value == nil {
+		return ""
+	}
+	return (*value).String()
+}
+
+// equalExt reports whether first and second hold the same time field value,
+// compared with the type's Equal; nil and the zero value hold none.
+func equalExt[T interface {
+	fmt.Stringer
+	Equal(T) bool
+}](first *T, second *T) bool {
+	if extText(first) == "" || extText(second) == "" {
+		return extText(first) == extText(second)
+	}
+	return (*first).Equal(*second)
 }
 
 // summaryFrom converts an Issue summary to a Summary, copying its slices.

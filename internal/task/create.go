@@ -10,6 +10,7 @@ import (
 	"github.com/airiclenz/capcom/store"
 
 	"github.com/airiclenz/doolittle/internal/space"
+	"github.com/airiclenz/doolittle/internal/timefield"
 )
 
 // NewTask describes the task Create makes.
@@ -30,6 +31,16 @@ type NewTask struct {
 
 	// Labels are the task's labels, kept once each.
 	Labels []string
+
+	// Due is when the task is due; nil, or the zero Moment, sets none.
+	Due *timefield.Moment
+
+	// Start is when work on the task can start; nil, or the zero Moment, sets
+	// none.
+	Start *timefield.Moment
+
+	// Recur is the task's recurrence rule; nil, or the zero Rule, sets none.
+	Recur *timefield.Rule
 }
 
 // Create makes the task spec describes in the space spaceID on behalf of
@@ -68,6 +79,7 @@ func (s *Service) Create(
 		Priority: spec.Priority,
 		Labels:   slices.Clone(spec.Labels),
 		Body:     spec.Notes,
+		Ext:      spec.ext(),
 	})
 	if err != nil {
 		return Task{}, err
@@ -78,6 +90,27 @@ func (s *Service) Create(
 		return Task{}, mapStoreError(err)
 	}
 	return taskFrom(issue), nil
+}
+
+// ext returns the ext map holding the time fields nt sets; nil when it sets
+// none.
+func (nt NewTask) ext() map[string]string {
+	values := map[string]string{
+		extDue:   extText(nt.Due),
+		extStart: extText(nt.Start),
+		extRecur: extText(nt.Recur),
+	}
+	var ext map[string]string
+	for key, text := range values {
+		if text == "" {
+			continue
+		}
+		if ext == nil {
+			ext = make(map[string]string, len(values))
+		}
+		ext[key] = text
+	}
+	return ext
 }
 
 // createWithFreeID writes issue under the first id candidate generated from

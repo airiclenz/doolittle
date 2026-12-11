@@ -283,7 +283,13 @@ NOTES (2026-12-11): the 1 KiB limit is an unexported constant `maxValueBytes = 1
 - `go vet ./internal/timefield/`
 **Commit:** `feat(timefield): parse and validate due, start and recur values`
 
-## 10. Task core: time fields on tasks
+## 10. Task core: time fields on tasks — ✅ DONE (2026-12-11)
+
+NOTES (2026-12-11): a non-nil pointer to the zero `timefield.Moment` or `Rule` counts as no value, like nil: Create writes no key for it and an Edit whose New holds one unsets the key (documented on NewTask and Edit); the plan named only nil.
+NOTES (2026-12-11): the `*store.FormatError` → `ErrRefused` mapping already exists in item 4's `sentinelOf` (internal/task/errors.go), so no error-mapping code changed; the format-7 test confirms Create returns ErrRefused that still unwraps to the *store.FormatError.
+NOTES (2026-12-11): an edit whose New equals the stored value (by Equal) writes nothing, unless the key is listed in InvalidExt; the exported ConflictError field names gain `FieldDue`, `FieldStart`, `FieldRecur`.
+NOTES (2026-12-11): timefields_test.go adds `newServiceAt`, a copy of testutil_test.go's `newService` that also returns the repository root (space.Space exposes no path), for the tests that read the Issue file and rewrite config.yaml.
+NOTES (2026-12-11): Note `task-model` still calls the due/start/recur formats "proposed, to confirm in implement-time-fields"; left as is (not in this item's files).
 
 **What:**
 **Goal:** a task's due date, start date and recurrence are read from and written to capcom's `ext` map under the keys `due`, `start`, `recur`, set at create and edited through `Update`'s per-field check.
