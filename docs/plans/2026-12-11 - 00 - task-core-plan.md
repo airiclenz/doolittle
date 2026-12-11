@@ -76,7 +76,13 @@ Allowing several spaces follows the ratified Spaces config call (owner, 2026-12-
 - `go vet ./internal/config/ ./cmd/doolittle/`
 **Commit:** `feat(config): list the spaces the hub serves`
 
-## 2. Space: open or create one data repository
+## 2. Space: open or create one data repository — ✅ DONE (2026-12-11)
+
+NOTES (2026-12-11): the unfinished-first-run check on open also covers a store with no Issue whose config.yaml already holds the D20 statuses (a run stopped between the status rewrite and the inbox create), so that stop does not refuse the space for good either; a store with foreign statuses is never written to.
+
+NOTES (2026-12-11): the status rewrite leaves a config.yaml without capcom's default `  parked: waiting` line untouched and lets verify refuse it (still a failure on create), and fails when the line occurs more than once.
+
+NOTES (2026-12-11): added exported `space.ErrNotSpace` (refusal sentinel, wrapped with the path) and `space.InboxID`, and Open rejects an empty id or a relative path up front; a regular file at the path is refused with ErrNotSpace.
 
 **What:**
 **Goal:** `space.Open(ctx, id, path)` returns an open space whose store has the D20 statuses and a standing Issue `inbox`, creating the repository on first run and refusing a path that is neither absent, empty, nor a capcom store at its git root.
