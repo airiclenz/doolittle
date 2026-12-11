@@ -168,7 +168,10 @@ internal/assistant/assistant.go — refuseWrites, Assistant.next; internal/assis
 - `go vet ./internal/tasktools/... ./internal/assistant/...`
 **Commit:** `feat(tasktools): turn AI writes into proposed changes`
 
-## 7. Natural-language capture
+## 7. Natural-language capture — ✅ DONE (2026-12-11)
+NOTES (2026-12-11): the capture prompt also carries today's date ("Monday, 2006-01-02", local time), so the AI can turn "tomorrow" or "Friday" into the due and start dates the item asks it to propose; the plan named only the task id and the raw text.
+NOTES (2026-12-11): the `## Log` guard retries Create with the notes fenced on any task.ErrInvalid while notes are set; a refusal for another reason (such as an invalid actor) fails the retry the same way and is returned. The fence is a backtick run one longer than the longest run any text line starts with (at least three).
+NOTES (2026-12-11): a word boundary at the limit counts: when rune 81 is a space, the title keeps all 80 runes. Tests add `TestCapture_BlankText_ErrInvalid` and `TestCapture_AfterClose_SavesTheTaskAndStartsNoJob` beyond the listed ones; the scripted-update test names the task by its generated id `buy-milk` and fails fast when generation differs.
 
 Depends on item 6.
 
