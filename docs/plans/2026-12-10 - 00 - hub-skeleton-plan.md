@@ -56,7 +56,9 @@ NOTES (2026-12-11): unspecified-host check strips the IPv6 zone before unmapping
 **Acceptance:** `go build ./... && go vet ./internal/config/ && go test ./internal/config/`
 **Commit:** `feat(config): load and validate the hub configuration`
 
-## 2. Server package: listeners, health endpoint, graceful shutdown
+## 2. Server package: listeners, health endpoint, graceful shutdown — ✅ DONE (2026-12-11)
+
+NOTES (2026-12-11): added TestRunNoAddresses (Run rejects an empty address list) beyond the four planned tests; http.Server.ErrorLog routed through the slog logger at warn level so net/http's own errors do not bypass slog.
 
 **What:**
 **Goal:** package `internal/server` binds every configured address or none, serves `GET /health` returning `200` with JSON `{"status":"ok"}`, logs each request at debug level and each bound address at info level, and on context cancellation stops accepting, drains in-flight requests within a timeout and returns.
