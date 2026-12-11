@@ -17,7 +17,7 @@ const testModel = "test-model"
 
 // wantCatalogue is every tool name, in the order a job's tool menu lists them.
 var wantCatalogue = []string{
-	"get_task", "task_tree", "ready_tasks", "search_tasks",
+	"get_task", "task_tree", "ready_tasks", "search_tasks", "list_projects",
 	"create_task", "update_task", "move_task", "add_dependency", "remove_dependency",
 	"complete_task", "drop_task", "reopen_task", "add_log_entry",
 }

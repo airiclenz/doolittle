@@ -25,15 +25,16 @@ import (
 
 // The names the model calls the read tools by.
 const (
-	getTaskName     = "get_task"
-	taskTreeName    = "task_tree"
-	readyTasksName  = "ready_tasks"
-	searchTasksName = "search_tasks"
+	getTaskName      = "get_task"
+	taskTreeName     = "task_tree"
+	readyTasksName   = "ready_tasks"
+	searchTasksName  = "search_tasks"
+	listProjectsName = "list_projects"
 )
 
 // ReadTools returns the tools that read the tasks of the space spaceID
-// through service, each read-only: get_task, task_tree, ready_tasks and
-// search_tasks, in that order.
+// through service, each read-only: get_task, task_tree, ready_tasks,
+// search_tasks and list_projects, in that order.
 func ReadTools(service *task.Service, spaceID string) []apogee.Tool {
 	base := readTool{service: service, spaceID: spaceID}
 	return []apogee.Tool{
@@ -41,6 +42,7 @@ func ReadTools(service *task.Service, spaceID string) []apogee.Tool {
 		taskTree{base},
 		readyTasks{base},
 		searchTasks{base},
+		listProjects{base},
 	}
 }
 
@@ -234,6 +236,71 @@ func (tool searchTasks) Execute(ctx context.Context, call apogee.ToolCall) (apog
 		return errorResult(ctx, call.ID, err)
 	}
 	return jsonResult(call.ID, summariesFrom(summaries))
+}
+
+// listProjects lists the areas and the projects in them.
+type listProjects struct {
+	readTool
+}
+
+// Name returns list_projects.
+func (listProjects) Name() string {
+	return listProjectsName
+}
+
+// Description tells the model what list_projects answers.
+func (listProjects) Description() string {
+	return "List the open areas, each with the open projects anywhere below it, " +
+		"and the open projects in no area under unfiled, in tree order."
+}
+
+// Schema declares that list_projects takes no arguments.
+func (listProjects) Schema() json.RawMessage {
+	return json.RawMessage(`{
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}`)
+}
+
+// Execute reads the areas and their projects and answers with them as a JSON
+// object.
+func (tool listProjects) Execute(ctx context.Context, call apogee.ToolCall) (apogee.ToolResult, error) {
+	var args struct{}
+	if err := decodeArgs(call.Arguments, &args); err != nil {
+		return errorResult(ctx, call.ID, err)
+	}
+
+	projectMap, err := tool.service.Projects(ctx, tool.spaceID)
+	if err != nil {
+		return errorResult(ctx, call.ID, err)
+	}
+	return jsonResult(call.ID, projectMapFrom(projectMap))
+}
+
+// areaProjectsResult is a task.AreaProjects as the model reads it.
+type areaProjectsResult struct {
+	Area     summaryResult   `json:"area"`
+	Projects []summaryResult `json:"projects"`
+}
+
+// projectMapResult is a task.ProjectMap as the model reads it.
+type projectMapResult struct {
+	Areas   []areaProjectsResult `json:"areas"`
+	Unfiled []summaryResult      `json:"unfiled"`
+}
+
+// projectMapFrom converts projectMap to its result shape, keeping its order;
+// none of its lists is nil, so an empty one marshals as [].
+func projectMapFrom(projectMap task.ProjectMap) projectMapResult {
+	areas := make([]areaProjectsResult, 0, len(projectMap.Areas))
+	for _, area := range projectMap.Areas {
+		areas = append(areas, areaProjectsResult{
+			Area:     summaryFrom(area.Area),
+			Projects: summariesFrom(area.Projects),
+		})
+	}
+	return projectMapResult{Areas: areas, Unfiled: summariesFrom(projectMap.Unfiled)}
 }
 
 // decodeArgs decodes the argument object raw into target strictly: a key

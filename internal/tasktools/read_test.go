@@ -166,7 +166,7 @@ func TestReadTools_Every_ReadOnlyWithObjectSchema(t *testing.T) {
 		}
 	}
 
-	want := []string{"get_task", "task_tree", "ready_tasks", "search_tasks"}
+	want := []string{"get_task", "task_tree", "ready_tasks", "search_tasks", "list_projects"}
 	if !slices.Equal(names, want) {
 		t.Errorf("ReadTools() names = %v, want %v", names, want)
 	}
@@ -262,6 +262,102 @@ func TestSearchTasks_TitleWord_FindsTask(t *testing.T) {
 	}
 }
 
+// projectMapAnswer is a list_projects result as the tests read it, each list
+// kept raw so a test can tell [] from null.
+type projectMapAnswer struct {
+	Areas []struct {
+		Area struct {
+			ID string `json:"id"`
+		} `json:"area"`
+		Projects json.RawMessage `json:"projects"`
+	} `json:"areas"`
+	Unfiled json.RawMessage `json:"unfiled"`
+}
+
+// idsOf decodes the raw summary list raw and returns its ids, in order.
+func idsOf(t *testing.T, raw json.RawMessage) []string {
+	t.Helper()
+	var listed []struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(raw, &listed); err != nil {
+		t.Fatalf("list %s is not a JSON array: %v", raw, err)
+	}
+	ids := make([]string, 0, len(listed))
+	for _, entry := range listed {
+		ids = append(ids, entry.ID)
+	}
+	return ids
+}
+
+func TestListProjects_AreasAndUnfiled_ProjectsByArea(t *testing.T) {
+	t.Parallel()
+	service := newService(t)
+	ctx := context.Background()
+	area, err := service.CreateArea(ctx, testSpaceID, testActor, "Home")
+	if err != nil {
+		t.Fatalf("CreateArea() = %v", err)
+	}
+	inArea, err := service.CreateProject(ctx, testSpaceID, testActor,
+		task.NewTask{Parent: area.ID, Title: "Renovate the kitchen"})
+	if err != nil {
+		t.Fatalf("CreateProject() = %v", err)
+	}
+	unfiled, err := service.CreateProject(ctx, testSpaceID, testActor,
+		task.NewTask{Title: "Learn Spanish"})
+	if err != nil {
+		t.Fatalf("CreateProject() = %v", err)
+	}
+
+	result := execute(t, toolNamed(t, service, listProjectsName), `{}`)
+
+	var got projectMapAnswer
+	decodeContent(t, result, &got)
+	if len(got.Areas) != 1 || got.Areas[0].Area.ID != area.ID {
+		t.Fatalf("list_projects areas = %+v, want only %s", got.Areas, area.ID)
+	}
+	if ids := idsOf(t, got.Areas[0].Projects); !slices.Equal(ids, []string{inArea.ID}) {
+		t.Errorf("list_projects projects of %s = %v, want [%s]", area.ID, ids, inArea.ID)
+	}
+	if ids := idsOf(t, got.Unfiled); !slices.Equal(ids, []string{unfiled.ID}) {
+		t.Errorf("list_projects unfiled = %v, want [%s]", ids, unfiled.ID)
+	}
+}
+
+func TestListProjects_NoProjects_EmptyListsNotNull(t *testing.T) {
+	t.Parallel()
+	service := newService(t)
+	area, err := service.CreateArea(context.Background(), testSpaceID, testActor, "Home")
+	if err != nil {
+		t.Fatalf("CreateArea() = %v", err)
+	}
+
+	result := execute(t, toolNamed(t, service, listProjectsName), `{}`)
+
+	var got projectMapAnswer
+	decodeContent(t, result, &got)
+	if len(got.Areas) != 1 || got.Areas[0].Area.ID != area.ID {
+		t.Fatalf("list_projects areas = %+v, want only %s", got.Areas, area.ID)
+	}
+	if projects := string(got.Areas[0].Projects); projects != "[]" {
+		t.Errorf("list_projects projects of %s = %s, want []", area.ID, projects)
+	}
+	if unfiled := string(got.Unfiled); unfiled != "[]" {
+		t.Errorf("list_projects unfiled = %s, want []", unfiled)
+	}
+}
+
+func TestListProjects_NoAreas_AreasEmptyNotNull(t *testing.T) {
+	t.Parallel()
+	service := newService(t)
+
+	result := execute(t, toolNamed(t, service, listProjectsName), `{}`)
+
+	if !strings.Contains(result.Content, `"areas":[]`) {
+		t.Errorf("list_projects = %s, want areas as []", result.Content)
+	}
+}
+
 func TestGetTask_UnknownID_ErrorResultNamesID(t *testing.T) {
 	t.Parallel()
 	service := newService(t)
@@ -293,6 +389,7 @@ func TestReadTools_BadArguments_ErrorResult(t *testing.T) {
 		{name: "search_tasks without text", tool: searchTasksName, args: `{}`},
 		{name: "search_tasks with an array", tool: searchTasksName, args: `["passport"]`},
 		{name: "search_tasks with two objects", tool: searchTasksName, args: `{"text":"a"}{}`},
+		{name: "list_projects with an unknown key", tool: listProjectsName, args: `{"area":"home"}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

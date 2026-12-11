@@ -65,7 +65,10 @@ capcom@v0.19.0 store/batch.go — Apply, UpdateOp, CloseOp; internal/space/space
 - `go vet ./internal/task/...`
 **Commit:** `feat(task): add area and project operations`
 
-## 2. Projects read and the `list_projects` AI tool
+## 2. Projects read and the `list_projects` AI tool — ✅ DONE (2026-12-11)
+NOTES (2026-12-11): the Goal says each area comes "with the open projects directly below it" while the Approach and Tests say a project nested at any depth counts under its area; implemented the Approach (any depth, tree order, a project under a project listed too). A project below a non-area top-level task (the inbox, a plain task, a buried area) is unfiled.
+NOTES (2026-12-11): `task.ProjectMap` leaves empty lists nil (documented); the tool's result shapes (`areaProjectsResult`, `projectMapResult`, `projectMapFrom`) live in read.go beside the tool rather than result.go, which the item's Files line does not name; they make every list non-nil so it marshals as `[]`.
+NOTES (2026-12-11): the task tests reuse the existing `summaryIDs` helper in task_test.go; a `list_projects` unknown-key case was added to `TestReadTools_BadArguments_ErrorResult`, and a buried area's projects are tested as unfiled.
 
 Depends on item 1.
 

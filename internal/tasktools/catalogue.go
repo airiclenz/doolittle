@@ -19,6 +19,7 @@ var catalogue = []string{
 	taskTreeName,
 	readyTasksName,
 	searchTasksName,
+	listProjectsName,
 	createTaskName,
 	updateTaskName,
 	moveTaskName,
