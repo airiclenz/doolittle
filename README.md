@@ -79,8 +79,8 @@ Desktop app          Mobile app (later)        Other agents
 
 ## Roadmap
 
-A hub skeleton exists: it loads its configuration, binds the configured addresses and
-answers a health check. No task features are built yet. The work is planned in phases:
+A hub skeleton exists: it loads its configuration, opens or creates the data repository of
+each configured space, binds the configured addresses and answers a health check. No task features are built yet. The work is planned in phases:
 
 | Phase | Content |
 |-------|---------|

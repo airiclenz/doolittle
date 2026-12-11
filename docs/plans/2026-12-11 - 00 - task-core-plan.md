@@ -105,7 +105,15 @@ On open, when `.capcom/config.yaml` still holds capcom's default `  parked: wait
 - `grep -q 'github.com/airiclenz/capcom v0.19.0$' go.mod` (no `// indirect`)
 **Commit:** `feat(space): open or create a space's data repository`
 
-## 3. Hub: open the configured spaces at start
+## 3. Hub: open the configured spaces at start — ✅ DONE (2026-12-11)
+
+NOTES (2026-12-11): OpenAll also refuses two configs with the same id before it opens anything, so no space is opened twice and none is left unclosed (config.Load already rejects duplicate ids, so this only guards other callers); test TestOpenAll_DuplicateID_FailsBeforeOpening.
+
+NOTES (2026-12-11): the openSpace seam test wraps the real Open rather than a fake, and the second space is a real refused path, so the error checked is Open's own (`space work: ...`, matching ErrNotSpace). OpenAll adds no id prefix of its own because Open already names the id, and a second prefix would print it twice.
+
+NOTES (2026-12-11): run opens the spaces after signal.NotifyContext, so a SIGINT or SIGTERM while a space is being created cancels the open, and the deferred close still runs. A close failure on stop is logged (`close spaces`) and leaves the exit code unchanged.
+
+NOTES (2026-12-11): consequential edit — README.md: made necessary by run now opening or creating the spaces (the Roadmap's description of the hub skeleton's startup steps).
 
 **What:**
 **Goal:** `doolittle` opens or creates every configured space before it serves, logs each space's id and path, exits 1 naming the space when one cannot be opened, and closes every space on stop.

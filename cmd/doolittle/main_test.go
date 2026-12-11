@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -155,6 +156,59 @@ func TestRunDebugLevel(t *testing.T) {
 	}
 }
 
+func TestRunCreatesSpace(t *testing.T) {
+	t.Parallel()
+	requireGit(t)
+	address := freeAddress(t)
+	spacePath := filepath.Join(t.TempDir(), "home")
+	configPath := writeConfig(t, spaceConfig(address, "home", spacePath))
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	var stderr bytes.Buffer
+	done := startHub(ctx, configPath, &stderr)
+	waitForHealth(t, address)
+
+	cancel()
+
+	if code := waitForExit(t, done); code != exitOK {
+		t.Fatalf("got %d, want %d; stderr %q", code, exitOK, stderr.String())
+	}
+	for _, name := range []string{filepath.Join(".capcom", "config.yaml"), ".git"} {
+		if _, err := os.Stat(filepath.Join(spacePath, name)); err != nil {
+			t.Errorf("space has no %s: %v", name, err)
+		}
+	}
+	if !strings.Contains(stderr.String(), `msg="space ready" id=home path=`+spacePath) {
+		t.Errorf("stderr %q, want a space ready line for home at %s", stderr.String(), spacePath)
+	}
+}
+
+func TestRunRefusedSpace(t *testing.T) {
+	t.Parallel()
+	requireGit(t)
+	spacePath := t.TempDir()
+	if err := os.WriteFile(filepath.Join(spacePath, "notes.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatalf("write notes: %v", err)
+	}
+	configPath := writeConfig(t, spaceConfig(freeAddress(t), "work", spacePath))
+	var stderr bytes.Buffer
+
+	code := run(context.Background(), []string{"-config", configPath}, &stderr)
+
+	if code != exitFailure || !strings.Contains(stderr.String(), programName+": space work: ") {
+		t.Fatalf("got %d %q, want %d and a message naming space work", code, stderr.String(), exitFailure)
+	}
+}
+
+// requireGit skips the test when the git binary is not installed: the hub
+// needs it to create a space.
+func requireGit(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+}
+
 // writeConfig writes content to a config file in a per-test directory and
 // returns its path.
 func writeConfig(t *testing.T, content string) string {
@@ -178,15 +232,23 @@ func countLinesContaining(text, substring string) int {
 }
 
 // listenConfig returns a config document listening on address at levelName
-// with one space, main, under a per-test directory.
+// with one space, main, under a per-test directory. It skips the test when git
+// is not installed, since the hub cannot create the space without it.
 func listenConfig(t *testing.T, address, levelName string) string {
 	t.Helper()
+	requireGit(t)
 	return fmt.Sprintf(
 		"listen: [%q]\nlog:\n  level: %s\nspaces:\n  - id: main\n    path: %q\n",
 		address,
 		levelName,
 		t.TempDir(),
 	)
+}
+
+// spaceConfig returns a config document listening on address with the one
+// space id at spacePath.
+func spaceConfig(address, id, spacePath string) string {
+	return fmt.Sprintf("listen: [%q]\nspaces:\n  - id: %s\n    path: %q\n", address, id, spacePath)
 }
 
 // startHub runs the command with configPath in the background and returns a

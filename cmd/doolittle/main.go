@@ -1,6 +1,7 @@
 // Command doolittle runs the hub: it loads the hub configuration, logs as text
-// to stderr at the configured level, serves on the configured addresses and
-// stops cleanly on SIGINT or SIGTERM.
+// to stderr at the configured level, opens or creates every configured space,
+// serves on the configured addresses and stops cleanly on SIGINT or SIGTERM,
+// closing the spaces.
 //
 // Usage:
 //
@@ -8,7 +9,8 @@
 //
 // Without -config the file is read from its default location in the user
 // config directory. The exit code is 0 after a clean stop, 1 when the config
-// is missing or invalid or the hub fails while running, and 2 on a usage error.
+// is missing or invalid, a space cannot be opened or the hub fails while
+// running, and 2 on a usage error.
 package main
 
 import (
@@ -24,6 +26,7 @@ import (
 
 	"github.com/airiclenz/doolittle/internal/config"
 	"github.com/airiclenz/doolittle/internal/server"
+	"github.com/airiclenz/doolittle/internal/space"
 )
 
 // programName prefixes every error the command prints and names its flag set.
@@ -44,11 +47,12 @@ func main() {
 	os.Exit(run(context.Background(), os.Args[1:], os.Stderr))
 }
 
-// run parses args, loads the configuration and runs the hub until ctx is
-// cancelled or the process receives SIGINT or SIGTERM. It writes logs and
-// errors to stderr and returns the process exit code: exitOK after a clean
-// stop or -h, exitFailure when the config cannot be loaded or the server
-// fails, exitUsage on a bad flag or argument.
+// run parses args, loads the configuration, opens or creates the configured
+// spaces and runs the hub until ctx is cancelled or the process receives
+// SIGINT or SIGTERM, then closes the spaces. It writes logs and errors to
+// stderr and returns the process exit code: exitOK after a clean stop or -h,
+// exitFailure when the config cannot be loaded, a space cannot be opened or
+// the server fails, exitUsage on a bad flag or argument.
 func run(ctx context.Context, args []string, stderr io.Writer) int {
 	configPath, err := parseArgs(args, stderr)
 	if errors.Is(err, flag.ErrHelp) {
@@ -75,6 +79,15 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	spaces, err := space.OpenAll(ctx, spaceConfigs(hubConfig.Spaces))
+	if err != nil {
+		return fail(stderr, err)
+	}
+	defer closeSpaces(spaces, logger)
+	for _, configured := range hubConfig.Spaces {
+		logger.Info("space ready", "id", configured.ID, "path", configured.Path)
+	}
 
 	if err := server.Run(ctx, hubConfig.Listen, logger); err != nil {
 		return fail(stderr, err)
@@ -116,6 +129,24 @@ func resolveConfigPath(configPath string) (string, error) {
 		return configPath, nil
 	}
 	return config.DefaultPath()
+}
+
+// spaceConfigs returns the spaces of the hub configuration as the configs
+// space.OpenAll takes, in the same order.
+func spaceConfigs(configured []config.Space) []space.Config {
+	configs := make([]space.Config, 0, len(configured))
+	for _, entry := range configured {
+		configs = append(configs, space.Config{ID: entry.ID, Path: entry.Path})
+	}
+	return configs
+}
+
+// closeSpaces closes spaces when the hub stops and logs a space that fails to
+// close; the hub has stopped serving by then, so the exit code stays as is.
+func closeSpaces(spaces *space.Set, logger *slog.Logger) {
+	if err := spaces.Close(); err != nil {
+		logger.Error("close spaces", "error", err)
+	}
 }
 
 // newLogger returns a text logger writing to stderr that drops records below
