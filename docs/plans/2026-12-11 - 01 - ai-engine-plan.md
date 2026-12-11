@@ -128,7 +128,10 @@ An end-to-end test pins the default: `New` with nil `Approver`, a `ToolSource` r
 **Commit:** `feat(assistant): queue AI jobs and run them one at a time`
 Depends on item 3.
 
-## 5. Read-only task tools for the AI
+## 5. Read-only task tools for the AI — ✅ DONE (2026-12-11)
+
+NOTES (2026-12-11): the package's entry point is the exported `ReadTools(service *task.Service, spaceID string) []apogee.Tool` (get_task, task_tree, ready_tasks, search_tasks in that order); item 6's catalogue is expected to build on it. Results leave out `ETag` (task edits compare Seen values, not etags) and omit empty optional keys; `InvalidExt` is rendered as `invalid_time_fields`.
+NOTES (2026-12-11): apogee v0.38.1 does not export `ErrorResult`/`OKResult` from its public package, so results are built as `apogee.ToolResult{..., IsError: true}` directly. Any non-ctx failure (task error or other) becomes an error result with `err.Error()`; a failure while ctx has ended, or one matching context.Canceled/DeadlineExceeded, is returned as a Go error. Blank `id` (get_task) and blank `text` (search_tasks) are refused as bad arguments.
 
 **What:**
 **Goal:** package `internal/tasktools` turns the read operations of `task.Service` into apogee tools bound to one space — `get_task`, `task_tree`, `ready_tasks`, `search_tasks` — each `ReadOnly()` true, with a JSON schema and a JSON result.
