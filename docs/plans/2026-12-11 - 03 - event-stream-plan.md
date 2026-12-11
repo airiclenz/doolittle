@@ -80,7 +80,11 @@ internal/task/concepts.go — RetireArea (data.Apply's ApplyResult.NowReady); in
 - `go test -race -count=1 ./internal/task/...`
 **Commit:** `feat(task): publish an event after every committed write`
 
-## 3. Proposal store publishes proposal events
+## 3. Proposal store publishes proposal events — ✅ DONE (2026-12-11)
+
+NOTES (2026-12-11): `Event.Kind` and the kind constants (`EventCreated`, `EventAccepted`, `EventRejected`, `EventDropped`) are plain strings, and `EventOutcome.State` reuses the package's `State` type (it marshals as its string); `EventType = "proposal"` names the event type.
+NOTES (2026-12-11): `EventActor` is `{kind, name}` with `name` omitted when empty; outcome `fields` are cloned into the event so a caller's edits to the returned proposal cannot reach a published event.
+NOTES (2026-12-11): added two tests beyond the plan's list: accept rejected before take (bad change number) publishes nothing, and the JSON shape (snake_case keys, empty ones omitted).
 
 **What:**
 **Goal:** a `proposal.Store` given a publisher sends one `proposal` event when a proposal is added, accepted, rejected or dropped by the pending cap; a `Store` without one behaves as before.

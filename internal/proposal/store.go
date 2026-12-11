@@ -29,7 +29,8 @@ var ErrNotFound = errors.New("proposal not found")
 // Outcome.Current values of their changes with the store; the caller must not
 // modify those.
 type Store struct {
-	logger *slog.Logger
+	logger    *slog.Logger
+	publisher Publisher
 
 	mu        sync.Mutex
 	proposals []Proposal
@@ -37,18 +38,24 @@ type Store struct {
 }
 
 // NewStore returns an empty store that logs each proposal it drops to logger;
-// a nil logger discards those lines.
-func NewStore(logger *slog.Logger) *Store {
+// a nil logger discards those lines. Without WithPublisher among options it
+// publishes no events.
+func NewStore(logger *slog.Logger, options ...StoreOption) *Store {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Store{logger: logger}
+	s := &Store{logger: logger}
+	for _, option := range options {
+		option(s)
+	}
+	return s
 }
 
 // Add stores proposal with a new ID, "p1" for the store's first, "p2" for the
 // second and so on, Created set to now and every change's Outcome reset to
 // StatePending, and returns the stored proposal. When the store already holds
-// maxPending proposals it first drops the oldest and logs its id at Warn.
+// maxPending proposals it first drops the oldest, logs its id at Warn and
+// publishes EventDropped for it; then it publishes EventCreated.
 func (s *Store) Add(proposal Proposal) Proposal {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -68,8 +75,10 @@ func (s *Store) Add(proposal Proposal) Proposal {
 			slog.String("proposal", dropped.ID),
 			slog.String("space", dropped.SpaceID),
 		)
+		s.publish(EventDropped, dropped)
 	}
 	s.proposals = append(s.proposals, proposal)
+	s.publish(EventCreated, proposal)
 	return copyOf(proposal)
 }
 
@@ -100,7 +109,8 @@ func (s *Store) Get(id string) (Proposal, error) {
 }
 
 // Reject removes the pending proposal id names without running any of its
-// changes, or fails matching ErrNotFound when the store does not hold it.
+// changes and publishes EventRejected for it, or fails matching ErrNotFound
+// when the store does not hold it.
 func (s *Store) Reject(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -108,7 +118,9 @@ func (s *Store) Reject(id string) error {
 	if err != nil {
 		return err
 	}
+	rejected := s.proposals[index]
 	s.proposals = slices.Delete(s.proposals, index, index+1)
+	s.publish(EventRejected, rejected)
 	return nil
 }
 

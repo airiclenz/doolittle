@@ -34,7 +34,9 @@ var aiActor = task.Actor{Kind: task.ActorAI}
 // wrote; a change that does not apply never stops the ones after it.
 //
 // The proposal leaves the store before any change runs, so a second Accept or
-// a Reject of it fails matching ErrNotFound. Accept fails matching
+// a Reject of it fails matching ErrNotFound. Once every selected change has
+// run, Accept publishes EventAccepted with every change's outcome, without
+// holding the store's lock: an Add or Reject meanwhile may publish first. Accept fails matching
 // task.ErrInvalid, keeping the proposal and running nothing, for an invalid
 // accepting actor, an empty selected or a number in it that names no change of
 // the proposal, and matching ErrNotFound when the store does not hold id.
@@ -64,6 +66,7 @@ func (s *Store) Accept(
 	}
 	run.applyAll(proposal.Changes, selected)
 	proposal.AcceptedBy = &accepting
+	s.publish(EventAccepted, proposal)
 	return proposal, nil
 }
 
