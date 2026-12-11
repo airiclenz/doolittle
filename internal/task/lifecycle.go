@@ -80,11 +80,13 @@ func (s *Service) Reopen(
 		return Task{}, err
 	}
 
-	written, err := data.Reopen(ctx, id, reason, store.ReopenOptions{Author: actor.Author()})
+	reopened, err := data.Reopen(ctx, id, reason, store.ReopenOptions{Author: actor.Author()})
 	if err != nil {
 		return Task{}, mapStoreError(err)
 	}
-	return readTask(ctx, data, written.ID)
+	written, err := readTask(ctx, data, reopened.ID)
+	s.publish(spaceID, actor, Event{ID: reopened.ID, Kind: EventReopened, ETag: written.ETag})
+	return written, err
 }
 
 // AddLogEntry appends text to the Log of the task id names in the space
@@ -109,11 +111,13 @@ func (s *Service) AddLogEntry(
 		return Task{}, err
 	}
 
-	written, err := data.AppendLog(ctx, id, text, store.LogOptions{Author: actor.Author()})
+	logged, err := data.AppendLog(ctx, id, text, store.LogOptions{Author: actor.Author()})
 	if err != nil {
 		return Task{}, mapStoreError(err)
 	}
-	return readTask(ctx, data, written.ID)
+	written, err := readTask(ctx, data, logged.ID)
+	s.publish(spaceID, actor, Event{ID: logged.ID, Kind: EventLogged, ETag: written.ETag})
+	return written, err
 }
 
 // closeTask closes the task id names in the space spaceID with the first
@@ -144,6 +148,12 @@ func (s *Service) closeTask(
 		return Task{}, nil, mapStoreError(err)
 	}
 	written, err := readTask(ctx, data, closed.ID)
+	s.publish(spaceID, actor, Event{
+		ID:         closed.ID,
+		Kind:       EventClosed,
+		ETag:       written.ETag,
+		NewlyReady: closed.NewlyReady,
+	})
 	if err != nil {
 		return Task{}, nil, err
 	}

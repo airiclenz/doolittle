@@ -40,7 +40,7 @@ func (s *Service) CreateArea(
 		return Task{}, err
 	}
 
-	return createAndRead(ctx, data, store.NewIssue{Title: trimmed, IsStanding: true})
+	return s.createAndRead(ctx, data, spaceID, actor, store.NewIssue{Title: trimmed, IsStanding: true})
 }
 
 // CreateProject makes the project spec describes in the space spaceID on
@@ -81,7 +81,7 @@ func (s *Service) CreateProject(
 	if !slices.Contains(labels, ProjectLabel) {
 		labels = append(labels, ProjectLabel)
 	}
-	return createAndRead(ctx, data, store.NewIssue{
+	return s.createAndRead(ctx, data, spaceID, actor, store.NewIssue{
 		Parent:   parent,
 		Title:    title,
 		Priority: spec.Priority,
@@ -136,14 +136,21 @@ func (s *Service) RetireArea(
 		reason = droppedReason
 	}
 	isStanding := false
-	_, err = data.Apply(ctx, []store.Op{
+	applied, err := data.Apply(ctx, []store.Op{
 		store.UpdateOp{Ref: area.ID, Change: store.IssueUpdate{IsStanding: &isStanding}},
 		store.CloseOp{Ref: area.ID, Reason: reason, Options: store.CloseOptions{Status: status}},
 	})
 	if err != nil {
 		return Task{}, mapStoreError(err)
 	}
-	return readTask(ctx, data, area.ID)
+	written, err := readTask(ctx, data, area.ID)
+	s.publish(spaceID, actor, Event{
+		ID:         area.ID,
+		Kind:       EventClosed,
+		ETag:       written.ETag,
+		NewlyReady: applied.NowReady,
+	})
+	return written, err
 }
 
 // isArea reports whether summary is an area: a standing task at the top of
@@ -203,12 +210,22 @@ func openBelow(nodes []store.IssueNode) []string {
 	return open
 }
 
-// createAndRead writes issue in data under an id generated from its title, as
-// createWithFreeID does, and returns the task as written.
-func createAndRead(ctx context.Context, data *store.Store, issue store.NewIssue) (Task, error) {
+// createAndRead writes issue in data, the store of the space spaceID, under
+// an id generated from its title, as createWithFreeID does, publishes an
+// EventCreated on behalf of actor once it is written, and returns the task as
+// written.
+func (s *Service) createAndRead(
+	ctx context.Context,
+	data *store.Store,
+	spaceID string,
+	actor Actor,
+	issue store.NewIssue,
+) (Task, error) {
 	id, err := createWithFreeID(ctx, data, issue)
 	if err != nil {
 		return Task{}, err
 	}
-	return readTask(ctx, data, id)
+	written, err := readTask(ctx, data, id)
+	s.publish(spaceID, actor, Event{ID: id, Kind: EventCreated, ETag: written.ETag})
+	return written, err
 }

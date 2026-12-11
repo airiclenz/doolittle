@@ -41,7 +41,19 @@ func (s *Service) Move(
 			return isInSubtree(ctx, data, parent, current.ID)
 		})
 	}
-	return readTask(ctx, data, moved.ID)
+	written, err := readTask(ctx, data, moved.ID)
+	// A task's parent lives in its file's path, not its content, so a move
+	// leaves the etag as it was; capcom skips the rename of a move to the
+	// task's current parent, which leaves the path too: nothing to publish.
+	if moved.Path != moved.OldPath {
+		s.publish(spaceID, actor, Event{
+			ID:     moved.ID,
+			Kind:   EventUpdated,
+			ETag:   written.ETag,
+			Fields: []string{FieldParent},
+		})
+	}
+	return written, err
 }
 
 // Remove deletes the task id names in the space spaceID on behalf of actor;
@@ -70,6 +82,7 @@ func (s *Service) Remove(
 			return hasChildren(ctx, data, current.ID)
 		})
 	}
+	s.publish(spaceID, actor, Event{ID: current.ID, Kind: EventRemoved})
 	return nil
 }
 
@@ -89,7 +102,7 @@ func (s *Service) AddDependency(
 	id string,
 	dep string,
 ) (Task, error) {
-	return s.editDependency(ctx, spaceID, actor, func(data *store.Store) (store.WriteResult, error) {
+	return s.editDependency(ctx, spaceID, actor, id, func(data *store.Store) (store.WriteResult, error) {
 		return data.AddDep(ctx, id, dep, store.LinkOptions{})
 	})
 }
@@ -109,18 +122,20 @@ func (s *Service) RemoveDependency(
 	id string,
 	dep string,
 ) (Task, error) {
-	return s.editDependency(ctx, spaceID, actor, func(data *store.Store) (store.WriteResult, error) {
+	return s.editDependency(ctx, spaceID, actor, id, func(data *store.Store) (store.WriteResult, error) {
 		return data.RemoveDep(ctx, id, dep, store.LinkOptions{})
 	})
 }
 
-// editDependency makes edit, a write of one deps entry, in the store of the
-// space spaceID and returns the task it wrote; AddDependency and
-// RemoveDependency document its failures.
+// editDependency makes edit, a write of one deps entry of the task id names,
+// in the store of the space spaceID and returns the task it wrote, publishing
+// an EventUpdated only when the write changed the task's file;
+// AddDependency and RemoveDependency document its failures.
 func (s *Service) editDependency(
 	ctx context.Context,
 	spaceID string,
 	actor Actor,
+	id string,
 	edit func(data *store.Store) (store.WriteResult, error),
 ) (Task, error) {
 	if err := actor.Validate(); err != nil {
@@ -130,12 +145,26 @@ func (s *Service) editDependency(
 	if err != nil {
 		return Task{}, err
 	}
-
-	written, err := edit(data)
+	before, err := data.Issue(ctx, id)
 	if err != nil {
 		return Task{}, mapStoreError(err)
 	}
-	return readTask(ctx, data, written.ID)
+
+	edited, err := edit(data)
+	if err != nil {
+		return Task{}, mapStoreError(err)
+	}
+	written, err := readTask(ctx, data, edited.ID)
+	// capcom leaves the file as it is when the dependency is already held.
+	if edited.ETag != before.ETag {
+		s.publish(spaceID, actor, Event{
+			ID:     edited.ID,
+			Kind:   EventUpdated,
+			ETag:   written.ETag,
+			Fields: []string{FieldDeps},
+		})
+	}
+	return written, err
 }
 
 // movableTask returns the store of the space spaceID and the task id names in

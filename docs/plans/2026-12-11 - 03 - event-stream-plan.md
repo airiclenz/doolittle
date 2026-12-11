@@ -57,7 +57,11 @@ cmd/doolittle/main.go — run (constructs the broker); internal/server/server.go
 - `go test -race -count=1 ./internal/events/...`
 **Commit:** `feat(events): add the event broker with replay and resync`
 
-## 2. Task core publishes task events
+## 2. Task core publishes task events — ✅ DONE (2026-12-11)
+
+NOTES (2026-12-11): re-derived from the regression guard's assumption that a real `Move` changes the task's etag: capcom keeps the parent in the file's path, not its content, so a move to another parent leaves the etag unchanged; `Move` publishes when `MoveResult.Path != MoveResult.OldPath` instead (a move to the current parent skips the rename and keeps the path, so it still publishes nothing). `AddDependency`/`RemoveDependency` compare etags as the guard says.
+NOTES (2026-12-11): `Create` now goes through the shared `createAndRead` (made a `Service` method taking space and actor) so all three create writers publish from one place; `issueUpdate` returns the written field names instead of a bool, and `updateOnce` became a `Service` method that publishes right after its one committed write.
+NOTES (2026-12-11): the read-back-failure path (publish with empty etag) and the one-event-per-Update-across-conflict-retries path are implemented but have no test: neither can be triggered without a fault-injecting store.
 
 **What:**
 **Goal:** a `task.Service` given a publisher sends exactly one `task` event after each committed write and none for a failed, conflicting or no-op write; a `Service` without one behaves as before.

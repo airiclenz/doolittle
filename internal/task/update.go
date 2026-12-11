@@ -73,9 +73,11 @@ type Edit struct {
 	Recur *Change[*timefield.Rule]
 }
 
-// extEdit is the edit of one time field in the ext map: its key, the text to
-// set, "" to unset it, and whether the field already holds that value.
+// extEdit is the edit of one time field in the ext map: the field's name, its
+// key, the text to set, "" to unset it, and whether the field already holds
+// that value.
 type extEdit struct {
+	field  string
 	key    string
 	text   string
 	isHeld bool
@@ -120,7 +122,7 @@ func (s *Service) Update(
 	}
 
 	for range maxUpdateAttempts {
-		updated, err := updateOnce(ctx, data, id, edit)
+		updated, err := s.updateOnce(ctx, data, spaceID, actor, id, edit)
 		if !errors.Is(err, store.ErrConflict) {
 			return updated, err
 		}
@@ -201,31 +203,34 @@ func (e Edit) StaleFields(current Task) []string {
 }
 
 // issueUpdate returns the store update that brings current, whose Issue body
-// is body, to the edit's New values, and whether it changes anything. A field
-// already holding its New value is left out.
-func (e Edit) issueUpdate(current Task, body string) (store.IssueUpdate, bool) {
+// is body, to the edit's New values, and the names of the fields it changes,
+// in Edit's order; nil when it changes nothing. A field already holding its
+// New value is left out.
+func (e Edit) issueUpdate(current Task, body string) (store.IssueUpdate, []string) {
 	var change store.IssueUpdate
-	isChanged := false
+	var changed []string
 	if e.Title != nil && strings.TrimSpace(e.Title.New) != current.Title {
 		title := strings.TrimSpace(e.Title.New)
-		change.Title, isChanged = &title, true
+		change.Title, changed = &title, append(changed, FieldTitle)
 	}
 	if e.Notes != nil && trimBlankLines(e.Notes.New) != current.Notes {
 		change.Replacements, change.Appends = notesEdit(body, trimBlankLines(e.Notes.New))
-		isChanged = true
+		changed = append(changed, FieldNotes)
 	}
 	if e.Status != nil && e.Status.New != current.Status {
 		status := e.Status.New
-		change.Status, isChanged = &status, true
+		change.Status, changed = &status, append(changed, FieldStatus)
 	}
 	if e.Priority != nil && e.Priority.New != current.Priority {
 		priority := e.Priority.New
-		change.Priority, isChanged = &priority, true
+		change.Priority, changed = &priority, append(changed, FieldPriority)
 	}
 	if e.Labels != nil {
 		change.AddLabels = missingFrom(current.Labels, e.Labels.New)
 		change.RemoveLabels = missingFrom(e.Labels.New, current.Labels)
-		isChanged = isChanged || len(change.AddLabels) > 0 || len(change.RemoveLabels) > 0
+		if len(change.AddLabels) > 0 || len(change.RemoveLabels) > 0 {
+			changed = append(changed, FieldLabels)
+		}
 	}
 	for _, edit := range e.extEdits(current) {
 		isInvalid := slices.Contains(current.InvalidExt, edit.key)
@@ -240,9 +245,9 @@ func (e Edit) issueUpdate(current Task, body string) (store.IssueUpdate, bool) {
 			}
 			change.SetExt[edit.key] = edit.text
 		}
-		isChanged = true
+		changed = append(changed, edit.field)
 	}
-	return change, isChanged
+	return change, changed
 }
 
 // extEdits returns the edits of the time fields the edit changes, in Edit's
@@ -251,6 +256,7 @@ func (e Edit) extEdits(current Task) []extEdit {
 	var edits []extEdit
 	if e.Due != nil {
 		edits = append(edits, extEdit{
+			field:  FieldDue,
 			key:    extDue,
 			text:   extText(e.Due.New),
 			isHeld: equalExt(e.Due.New, current.Due),
@@ -258,6 +264,7 @@ func (e Edit) extEdits(current Task) []extEdit {
 	}
 	if e.Start != nil {
 		edits = append(edits, extEdit{
+			field:  FieldStart,
 			key:    extStart,
 			text:   extText(e.Start.New),
 			isHeld: equalExt(e.Start.New, current.Start),
@@ -265,6 +272,7 @@ func (e Edit) extEdits(current Task) []extEdit {
 	}
 	if e.Recur != nil {
 		edits = append(edits, extEdit{
+			field:  FieldRecur,
 			key:    extRecur,
 			text:   extText(e.Recur.New),
 			isHeld: equalExt(e.Recur.New, current.Recur),
@@ -273,13 +281,17 @@ func (e Edit) extEdits(current Task) []extEdit {
 	return edits
 }
 
-// updateOnce reads the task id names, refuses the edit with a *ConflictError
-// when an edited field no longer holds its Seen value, and otherwise writes
-// the changes in one write checked against the etag it read. A write that
-// loses to another one in between fails matching store.ErrConflict.
-func updateOnce(
+// updateOnce reads the task id names in data, the store of the space spaceID,
+// refuses the edit with a *ConflictError when an edited field no longer holds
+// its Seen value, and otherwise writes the changes in one write checked
+// against the etag it read and publishes an EventUpdated naming them on behalf
+// of actor. A write that loses to another one in between fails matching
+// store.ErrConflict and publishes nothing.
+func (s *Service) updateOnce(
 	ctx context.Context,
 	data *store.Store,
+	spaceID string,
+	actor Actor,
 	id string,
 	edit Edit,
 ) (Task, error) {
@@ -292,8 +304,8 @@ func updateOnce(
 		return Task{}, &ConflictError{Fields: stale, Current: current}
 	}
 
-	change, isChanged := edit.issueUpdate(current, issue.Body)
-	if !isChanged {
+	change, changed := edit.issueUpdate(current, issue.Body)
+	if len(changed) == 0 {
 		return current, nil
 	}
 	change.IfMatch = issue.ETag
@@ -301,11 +313,14 @@ func updateOnce(
 		return Task{}, mapStoreError(err)
 	}
 
-	written, err := data.Issue(ctx, issue.ID)
-	if err != nil {
-		return Task{}, mapStoreError(err)
-	}
-	return taskFrom(written), nil
+	written, err := readTask(ctx, data, issue.ID)
+	s.publish(spaceID, actor, Event{
+		ID:     issue.ID,
+		Kind:   EventUpdated,
+		ETag:   written.ETag,
+		Fields: changed,
+	})
+	return written, err
 }
 
 // conflictOnEveryAttempt returns the failure of an edit whose every write

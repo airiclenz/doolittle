@@ -22,15 +22,22 @@ type Spaces interface {
 	Get(id string) (*space.Space, error)
 }
 
-// Service reads and writes the tasks of the spaces it is given. It holds no
-// state of its own, so one Service serves concurrent callers.
+// Service reads and writes the tasks of the spaces it is given. It holds
+// nothing but what New gives it, and changes none of it, so one Service serves
+// concurrent callers as long as its Publisher does.
 type Service struct {
-	spaces Spaces
+	spaces    Spaces
+	publisher Publisher
 }
 
-// New returns a Service over spaces.
-func New(spaces Spaces) *Service {
-	return &Service{spaces: spaces}
+// New returns a Service over spaces, configured by options. Without
+// WithPublisher it publishes no events.
+func New(spaces Spaces, options ...Option) *Service {
+	service := &Service{spaces: spaces}
+	for _, option := range options {
+		option(service)
+	}
+	return service
 }
 
 // storeOf returns the store of the space spaceID names, or an error matching

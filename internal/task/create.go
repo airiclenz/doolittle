@@ -77,7 +77,7 @@ func (s *Service) Create(
 	if parent == "" {
 		parent = space.InboxID
 	}
-	id, err := createWithFreeID(ctx, data, store.NewIssue{
+	return s.createAndRead(ctx, data, spaceID, actor, store.NewIssue{
 		Parent:   parent,
 		Title:    title,
 		Priority: spec.Priority,
@@ -85,15 +85,6 @@ func (s *Service) Create(
 		Body:     spec.Notes,
 		Ext:      spec.ext(),
 	})
-	if err != nil {
-		return Task{}, err
-	}
-
-	issue, err := data.Issue(ctx, id)
-	if err != nil {
-		return Task{}, mapStoreError(err)
-	}
-	return taskFrom(issue), nil
 }
 
 // ext returns the ext map holding the time fields nt sets; nil when it sets
