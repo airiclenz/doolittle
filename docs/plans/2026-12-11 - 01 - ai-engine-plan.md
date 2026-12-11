@@ -107,7 +107,11 @@ NOTES (2026-12-11): `go get` raised the go directive to 1.26.11 (apogee's minimu
 **Commit:** `feat(assistant): run one AI job as an embedded apogee session`
 Depends on items 1 and 2.
 
-## 4. The assistant: one job at a time from a bounded queue
+## 4. The assistant: one job at a time from a bounded queue — ✅ DONE (2026-12-11)
+
+NOTES (2026-12-11): `Close` takes and returns nothing (no failure is possible; a second call only waits for the worker); a running job cancelled by `Close` ends with `ErrClosed` (via `context.WithCancelCause`), while one whose own ctx ended returns ctx's error.
+NOTES (2026-12-11): `New` validates `Efforts` and keeps a copy as `map[Kind]string` in item 3's `settings`; the conversion to `apogee.ThinkingEffort` stays in `sessionConfig`, so session.go is unchanged. A `ToolSource` error fails the job with it wrapped; jobs log one `ai job done` / `ai job failed` line (kind, space, elapsed, error).
+NOTES (2026-12-11): queue tests observe enqueueing only through public behaviour: the first `ErrBusy` return marks a full queue, and a short settle sleep lets a single Run join the queue (arrival-order, cancelled-waiting and Close tests); an extra arrival-order test pins FIFO beyond the plan's list.
 
 **What:** Recast at the regression check (2026-12-11).
 **Goal:** `assistant.New(Config)` returns an `*Assistant` whose `Run(ctx, Job)` runs jobs strictly one at a time in arrival order, refuses a job with `ErrBusy` when 32 are already waiting, lets a waiting job leave when its ctx ends, refuses writes through the default Approver, and stops on `Close`.
