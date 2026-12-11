@@ -69,7 +69,10 @@ Update the `Config`/`Load` doc comments to name the block.
 - `go vet ./internal/config/...`
 **Commit:** `feat(config): add the optional ai block for the model server`
 
-## 2. Fake OpenAI-compatible model server for tests
+## 2. Fake OpenAI-compatible model server for tests — ✅ DONE (2026-12-11)
+
+NOTES (2026-12-11): the streamed reply sends no usage chunk, even when the request sets `stream_options.include_usage` (apogee treats usage as optional); text and tool-call arguments are each split into two fragments, and tool-call ids are `call_<turn>_<i>`, unique across the server.
+NOTES (2026-12-11): an empty text turn (what the server answers past the script) is one apogee's agent loop faults as an empty reply (`replyFault`), so item 3's tests must script every turn the Agent will request.
 
 **What:** Recast at the regression check (2026-12-11).
 **Goal:** package `internal/fakellm` serves a scripted OpenAI-compatible model on an `httptest` server, streaming chunks shaped as apogee's provider decodes them (`sseChunk`/`sseDelta`/`sseToolCall`), tool calls included, and records every request body; the apogee Agent round trip is checked by item 3's tests.
