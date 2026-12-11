@@ -105,6 +105,30 @@ func TestRunStartsAndStops(t *testing.T) {
 	}
 }
 
+func TestRunServesEvents(t *testing.T) {
+	t.Parallel()
+	address := freeAddress(t)
+	configPath := writeConfig(t, listenConfig(t, address, "info"))
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	var stderr bytes.Buffer
+	done := startHub(ctx, configPath, &stderr)
+	waitForHealth(t, address)
+
+	response := openEvents(t, address)
+	cancel()
+
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("GET /events: got status %d, want 200", response.StatusCode)
+	}
+	if got := response.Header.Get("Content-Type"); got != "text/event-stream" {
+		t.Fatalf("GET /events: got Content-Type %q, want text/event-stream", got)
+	}
+	if code := waitForExit(t, done); code != exitOK {
+		t.Fatalf("got %d with a stream open, want %d; stderr %q", code, exitOK, stderr.String())
+	}
+}
+
 func TestRunBindFailure(t *testing.T) {
 	t.Parallel()
 	held, err := net.Listen("tcp", "127.0.0.1:0")
@@ -447,6 +471,32 @@ func waitForHealth(t *testing.T, address string) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("hub on %s did not answer /health within %v", address, startupTimeout)
+}
+
+// openEvents opens the hub's event stream on address and returns the response
+// once its headers have arrived, failing the test when they take longer than
+// startupTimeout. The stream stays open until the test ends.
+func openEvents(t *testing.T, address string) *http.Response {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address+"/events", nil)
+	if err != nil {
+		cancel()
+		t.Fatalf("build request: %v", err)
+	}
+
+	headerDeadline := time.AfterFunc(startupTimeout, cancel)
+	response, err := http.DefaultClient.Do(request)
+	headerDeadline.Stop()
+	if err != nil {
+		cancel()
+		t.Fatalf("GET /events: %v", err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		response.Body.Close()
+	})
+	return response
 }
 
 // freeAddress returns a loopback address with a port that was free a moment

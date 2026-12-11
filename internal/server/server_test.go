@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/airiclenz/doolittle/internal/events"
 )
 
 // startupTimeout bounds how long a test waits for Run to begin serving.
@@ -63,7 +65,7 @@ func TestRunAllOrNone(t *testing.T) {
 	t.Cleanup(func() { occupied.Close() })
 	second := occupied.Addr().String()
 
-	err = Run(context.Background(), []string{first, second}, discardLogger())
+	err = Run(context.Background(), []string{first, second}, discardLogger(), Deps{Events: events.New()})
 
 	if err == nil || !strings.Contains(err.Error(), second) {
 		t.Fatalf("got error %v, want one naming %s", err, second)
@@ -78,11 +80,27 @@ func TestRunAllOrNone(t *testing.T) {
 func TestRunNoAddresses(t *testing.T) {
 	t.Parallel()
 
-	err := Run(context.Background(), nil, discardLogger())
+	err := Run(context.Background(), nil, discardLogger(), Deps{Events: events.New()})
 
 	if err == nil {
 		t.Fatal("got nil error, want one for an empty address list")
 	}
+}
+
+func TestRunNoBroker(t *testing.T) {
+	t.Parallel()
+	address := freeAddress(t)
+
+	err := Run(context.Background(), []string{address}, discardLogger(), Deps{})
+
+	if err == nil {
+		t.Fatal("got nil error, want one for a nil event broker")
+	}
+	released, err := net.Listen("tcp", address)
+	if err != nil {
+		t.Fatalf("address bound despite the refusal: %v", err)
+	}
+	released.Close()
 }
 
 func TestRunShutdown(t *testing.T) {
@@ -90,7 +108,7 @@ func TestRunShutdown(t *testing.T) {
 	address := freeAddress(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Run(ctx, []string{address}, discardLogger()) }()
+	go func() { done <- Run(ctx, []string{address}, discardLogger(), Deps{Events: events.New()}) }()
 	waitForHealth(t, address)
 
 	cancel()
@@ -105,12 +123,14 @@ func TestRunShutdown(t *testing.T) {
 	}
 }
 
-// startRun runs Run on address until the test ends and waits until it serves.
-func startRun(t *testing.T, address string) {
+// startRun runs Run on address with a new broker until the test ends, waits
+// until it serves and returns the broker.
+func startRun(t *testing.T, address string) *events.Broker {
 	t.Helper()
+	broker := events.New()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Run(ctx, []string{address}, discardLogger()) }()
+	go func() { done <- Run(ctx, []string{address}, discardLogger(), Deps{Events: broker}) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
@@ -118,6 +138,7 @@ func startRun(t *testing.T, address string) {
 		}
 	})
 	waitForHealth(t, address)
+	return broker
 }
 
 // waitForHealth polls the health endpoint on address until it answers.

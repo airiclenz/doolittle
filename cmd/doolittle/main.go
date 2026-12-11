@@ -2,7 +2,8 @@
 // to stderr at the configured level, reads the model server's API key from the
 // environment, opens or creates every configured space, starts the AI
 // assistant, serves on the configured addresses and stops cleanly on SIGINT or
-// SIGTERM, closing the assistant and then the spaces.
+// SIGTERM, closing the assistant and then the spaces. Every committed task
+// write is published to the clients streaming GET /events.
 //
 // The AI is optional: without an ai block in the configuration the hub logs
 // "ai disabled" and runs without it. With the block, the hub probes the model
@@ -33,6 +34,7 @@ import (
 
 	"github.com/airiclenz/doolittle/internal/assistant"
 	"github.com/airiclenz/doolittle/internal/config"
+	"github.com/airiclenz/doolittle/internal/events"
 	"github.com/airiclenz/doolittle/internal/server"
 	"github.com/airiclenz/doolittle/internal/space"
 	"github.com/airiclenz/doolittle/internal/task"
@@ -110,7 +112,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		logger.Info("space ready", "id", configured.ID, "path", configured.Path)
 	}
 
-	hubAssistant, err := newAssistant(hubConfig.AI, apiKey, task.New(spaces), logger)
+	broker := events.New()
+	taskService := task.New(spaces, task.WithPublisher(broker))
+	hubAssistant, err := newAssistant(hubConfig.AI, apiKey, taskService, logger)
 	if err != nil {
 		return fail(stderr, err)
 	}
@@ -120,7 +124,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	firstCheckDone := startFirstCheck(context.WithoutCancel(ctx), hubAssistant)
 	defer func() { <-firstCheckDone }()
 
-	if err := server.Run(ctx, hubConfig.Listen, logger); err != nil {
+	if err := server.Run(ctx, hubConfig.Listen, logger, server.Deps{Events: broker}); err != nil {
 		return fail(stderr, err)
 	}
 	return exitOK

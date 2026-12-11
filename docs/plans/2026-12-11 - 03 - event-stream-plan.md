@@ -103,7 +103,7 @@ internal/proposal/accept_test.go — TestAccept_TitleEditedMeanwhile_TitleStaleP
 - `go test -race -count=1 ./internal/proposal/...`
 **Commit:** `feat(proposal): publish an event when a proposal changes`
 
-## 4. Serve `GET /events` and wire the broker
+## 4. Serve `GET /events` and wire the broker — ✅ DONE (2026-12-11)
 
 Depends on item 1 and item 2.
 

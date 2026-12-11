@@ -1,10 +1,11 @@
 // Package server runs the hub's HTTP listeners: it binds every configured
-// address or none, serves the health endpoint and shuts down gracefully when
-// its context is cancelled.
+// address or none, serves the health endpoint and the event stream, and shuts
+// down gracefully when its context is cancelled.
 //
 // The package has no notion of which network an address belongs to and does
-// not treat the network as the only gate: later endpoints bring their own
-// protection. GET /health is the one unauthenticated endpoint by design.
+// not treat the network as the only gate. Every route follows the same access
+// rules (D7: the tailnet is the gate, no accounts); protection added later
+// applies to all of them alike.
 package server
 
 import (
@@ -15,6 +16,8 @@ import (
 	"net"
 	"net/http"
 	"time"
+
+	"github.com/airiclenz/doolittle/internal/events"
 )
 
 const (
@@ -29,9 +32,15 @@ const (
 	readHeaderTimeout = 10 * time.Second
 
 	// shutdownTimeout bounds how long in-flight requests may take to finish
-	// once shutdown has begun.
+	// once shutdown has begun. Event streams do not count: they end at once.
 	shutdownTimeout = 10 * time.Second
 )
+
+// Deps are the hub services the routes serve from.
+type Deps struct {
+	// Events is the broker GET /events streams from; it must not be nil.
+	Events *events.Broker
+}
 
 // Run binds every address in listen, serves the hub's HTTP routes on all of
 // them and blocks until ctx is cancelled or a listener fails.
@@ -40,17 +49,21 @@ const (
 // unspecified host) is the caller's job. Binding is all or none: if any
 // address cannot be bound, the listeners already opened are closed and an
 // error naming the failing address is returned before anything is served.
-// listen must not be empty.
+// listen must not be empty and deps.Events must not be nil; either is an
+// error before anything is bound.
 //
 // Each bound address is logged at info level, each request at debug level.
 //
-// When ctx is cancelled Run stops accepting connections, waits up to ten
-// seconds for in-flight requests to finish and returns nil if they did. If a
-// listener fails while serving, Run shuts the others down the same way and
-// returns that failure.
-func Run(ctx context.Context, listen []string, log *slog.Logger) error {
+// When ctx is cancelled Run stops accepting connections, ends every open
+// event stream at once, waits up to ten seconds for the other in-flight
+// requests to finish and returns nil if they did. If a listener fails while
+// serving, Run shuts the others down the same way and returns that failure.
+func Run(ctx context.Context, listen []string, log *slog.Logger, deps Deps) error {
 	if len(listen) == 0 {
 		return errors.New("server: no listen addresses")
+	}
+	if deps.Events == nil {
+		return errors.New("server: no event broker")
 	}
 
 	listeners, err := bindAll(ctx, listen)
@@ -62,11 +75,24 @@ func Run(ctx context.Context, listen []string, log *slog.Logger) error {
 		log.Info("listening", "address", listener.Addr().String())
 	}
 
+	// Shutdown waits for in-flight requests, and an event stream never
+	// finishes on its own: cancelling streamContext when shutdown begins ends
+	// them, so they do not hold shutdown to shutdownTimeout.
+	streamContext, endStreams := context.WithCancel(context.WithoutCancel(ctx))
+	defer endStreams()
+	stream := &eventStream{
+		broker:    deps.Events,
+		heartbeat: heartbeatInterval,
+		shutdown:  streamContext.Done(),
+		log:       log,
+	}
+
 	httpServer := &http.Server{
-		Handler:           logRequests(newMux(log), log),
+		Handler:           logRequests(newMux(log, stream), log),
 		ReadHeaderTimeout: readHeaderTimeout,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
+	httpServer.RegisterOnShutdown(endStreams)
 	return serve(ctx, httpServer, listeners)
 }
 
@@ -149,9 +175,10 @@ func shutdown(ctx context.Context, httpServer *http.Server) error {
 	return fmt.Errorf("server: shutdown: %w", err)
 }
 
-// newMux builds the router for the hub's HTTP routes. A route registered for
-// one method answers other methods with 405 Method Not Allowed.
-func newMux(log *slog.Logger) *http.ServeMux {
+// newMux builds the router for the hub's HTTP routes, serving GET /events
+// from stream. A route registered for one method answers other methods with
+// 405 Method Not Allowed.
+func newMux(log *slog.Logger, stream *eventStream) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc(healthRoute, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -159,6 +186,7 @@ func newMux(log *slog.Logger) *http.ServeMux {
 			log.Debug("write health response", "error", err)
 		}
 	})
+	mux.Handle(eventsRoute, stream)
 	return mux
 }
 
