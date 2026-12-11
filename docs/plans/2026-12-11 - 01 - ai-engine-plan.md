@@ -146,7 +146,11 @@ NOTES (2026-12-11): apogee v0.38.1 does not export `ErrorResult`/`OKResult` from
 **Commit:** `feat(tasktools): expose task reads to the AI as read-only tools`
 Depends on item 3.
 
-## 6. Write tools, the catalogue and the per-kind tool source
+## 6. Write tools, the catalogue and the per-kind tool source — ✅ DONE (2026-12-11)
+
+NOTES (2026-12-11): write tools are one generic type `writeTool[A]` (name, description, schema, apply func) with a single decode → apply → JSON Execute, instead of a type per tool as read.go has; each declares `ReadOnly() false` explicitly. Exported entry point `WriteTools(service, spaceID)`; `Source(service)` registers ReadTools+WriteTools in a fresh registry and returns `Subset(kindTools[kind]...)`, so the menu order is the catalogue's.
+NOTES (2026-12-11): `Source` returns any error from `svc.Get(ctx, spaceID, space.InboxID)` as is (the guard names only the ErrUnknownSpace case; a ctx or store failure there is returned too rather than ignored), and fails with a plain error for a job kind absent from `kindTools`.
+NOTES (2026-12-11): `update_task` takes each field as `{"seen", "new"}` (both required); time fields are text, "" for none, parsed with timefield.ParseMoment/ParseRule; a stale seen value surfaces as the ConflictError's own text. complete_task/drop_task answer `{"task", "made_ready"}`. read_test.go gains `newSpace(t) (*task.Service, *store.Store)`; `newService` now wraps it, so item 5's callers are unchanged.
 
 **What:** Recast at the regression check (2026-12-11).
 **Goal:** `internal/tasktools` also offers `create_task`, `update_task`, `move_task`, `add_dependency`, `remove_dependency`, `complete_task`, `drop_task`, `reopen_task`, `add_log_entry` (no remove tool), acting as `task.Actor{Kind: task.ActorAI}`; `tasktools.Source(svc)` returns an `assistant.ToolSource` giving each job kind its tools from one catalogue; and an AI job's tool menu is exactly that set, with every write refused by the assistant's default Approver.

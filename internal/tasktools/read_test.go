@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/airiclenz/apogee"
+	"github.com/airiclenz/capcom/store"
 
 	"github.com/airiclenz/doolittle/internal/space"
 	"github.com/airiclenz/doolittle/internal/task"
@@ -25,6 +26,14 @@ var testActor = task.Actor{Kind: task.ActorUser}
 // it. It skips the test when git is not installed and closes the space when
 // the test ends.
 func newService(t *testing.T) *task.Service {
+	t.Helper()
+	service, _ := newSpace(t)
+	return service
+}
+
+// newSpace opens a fresh space as newService does and returns a Service over
+// it with the space's store, for tests that read what the Service hides.
+func newSpace(t *testing.T) (*task.Service, *store.Store) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
@@ -42,7 +51,11 @@ func newService(t *testing.T) *task.Service {
 			t.Errorf("Close() = %v", err)
 		}
 	})
-	return task.New(set)
+	opened, err := set.Get(testSpaceID)
+	if err != nil {
+		t.Fatalf("Get(%s) = %v", testSpaceID, err)
+	}
+	return task.New(set), opened.Store
 }
 
 // createTask creates spec in the test space and fails the test when the
