@@ -126,7 +126,9 @@ internal/tasktools/catalogue_test.go — TestSource_AssistantJob_OffersTheCatalo
 - `go vet ./internal/proposal/...`
 **Commit:** `feat(proposal): keep pending proposals and run proposing jobs`
 
-## 5. Accepting a proposal
+## 5. Accepting a proposal — ✅ DONE (2026-12-11)
+NOTES (2026-12-11): every task id of a change is resolved from refs (`Task`, `Parent`, `SeenParent`, `Dep`, `Create.Parent`); a move or close checks the seen value against the task `Get` returns and writes by that task's full id. An unknown op, or a create/update change missing its `Create`/`Edit`, is `failed` rather than a panic. The stale-parent field name is the package constant `fieldParent` ("parent"), since `task` declares no parent field constant; the status one is `task.FieldStatus`.
+NOTES (2026-12-11): the accepting actor and an empty selection are checked before the store is touched; a selected number naming no change is checked under the mutex before the proposal is removed. Tests add a close-stale case (drop after the user completed the task) and an every-op applied case beyond the plan's list.
 
 Depends on item 4.
 
