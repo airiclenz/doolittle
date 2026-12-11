@@ -106,7 +106,9 @@ capcom store/read.go — ValidID (tree.ValidateID refuses '@')
 - `go vet ./internal/proposal/... ./internal/task/...`
 **Commit:** `feat(proposal): define proposals and the job draft`
 
-## 4. Proposal store and the job runner
+## 4. Proposal store and the job runner — ✅ DONE (2026-12-11)
+NOTES (2026-12-11): `Runner.Propose` returns a failing job's error wrapped as `run <kind> job: %w` rather than bare, so `assistant.ErrUnavailable`/`ErrBusy`/`context.Canceled` still match with `errors.Is`; `NewStore(nil)` discards the drop log like `assistant.New`.
+NOTES (2026-12-11): returned proposals copy the Changes slice, each Outcome.Fields and AcceptedBy; Create, Edit and Outcome.Current pointers stay shared with the store (documented on `Store`), matching `Draft.Changes`.
 
 Depends on item 3.
 
