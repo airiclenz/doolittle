@@ -168,7 +168,11 @@ capcom internal/ops/values.go — CheckAuthor
 **Commit:** `feat(task): add the task model, actors and reads`
 Depends on item 3.
 
-## 5. Task core: create with generated ids
+## 5. Task core: create with generated ids — ✅ DONE (2026-12-11)
+
+NOTES (2026-12-11): "first three words" read as the first three words that still hold an a-z/0-9 character once reduced (a punctuation-only or non-ASCII-only word does not use up one of the three), matching Note task-model's "no usable word" wording.
+
+NOTES (2026-12-11): the bare base is cut to 40 characters (each suffixed candidate to 40 minus the suffix length, per the regression guard), so no fixed 37 cut remains; candidates come from `idCandidate(base, attempt)` beside `generateID`. The title is stored trimmed; notes are written as given (no `## Log` check on create).
 
 **What:**
 **Goal:** `Service.Create` creates a task with an id generated per Note `task-model` ("Ids"), under `inbox` when no parent is given, and returns it.
