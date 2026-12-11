@@ -1,11 +1,13 @@
 ---
 title: Event stream so clients see changes made elsewhere
-status: open
+status: done
 type: task
 priority: 2
 labels: [hub, api]
 deps: [task-core, q13-concurrent-edits]
 created: 2026-12-10T12:20:36Z
+closed: 2026-12-11T13:46:42Z
+reason: "Resolved by plan '2026-12-11 - 03 - event-stream-plan' (archived in 5d1aeaf): SSE at GET /events with broker, replay, resync, heartbeat, task and proposal events. Known gap: no tests yet for the empty-etag read-back-failure path or one event per Update across conflict retries (need a fault-injecting store)."
 ---
 
 The hub pushes every committed change to connected clients, so a view open on one device
