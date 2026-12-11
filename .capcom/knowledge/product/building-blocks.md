@@ -23,14 +23,16 @@ this Note when a check finds a difference.
   `type`, `priority` (0 to 4), `labels`, `deps`, `related`, `plan`, `standing`, `aliases`,
   `created`, `closed` and `reason`. The only time fields are `created` and `closed`; there is
   no due date, start date or recurrence. Any other key is an error.
-- Verified 2026-12-10 against capcom at commit `95f4bf2` (after 0.18.0, not yet in a tagged
-  release): store format 8 adds the header key `ext`, a flat map of string keys to string
+- Verified 2026-12-10 against capcom at commit `95f4bf2`, and again 2026-12-11 against the
+  v0.19.0 tag (`internal/config/config.go`: `FormatVersion = 8`, `FormatExt = 8`): store format 8 adds the header key `ext`, a flat map of string keys to string
   values that capcom keeps, validates and writes back but never interprets (capcom ADR 0023).
   A key matches `[a-z0-9][a-z0-9_-]*`; at most 64 keys, a value at most 1 KiB; `2026-12-24`
   is kept as text, not a date. A new store is created at format 8 (tested); in an older
   store a write that would add `ext` fails until `capcom upgrade --format 8` (Note
   `d18-time-fields-ext`).
-- Verified 2026-12-10 against capcom at commit `95f4bf2` (`store/doc.go`): the public package
+- Verified 2026-12-10 against capcom at commit `95f4bf2` (`store/doc.go`), and again
+  2026-12-11 against the v0.19.0 tag (`store/doc.go`, `store/store.go`, `store/types.go`,
+  `store/write.go`): the public package
   `github.com/airiclenz/capcom/store` opens (`Open`) or creates (`Init`) a store at the exact
   root of a git working tree, and reads and writes Issues and Notes through the same write
   path as the CLI (Note `d17-capcom-public-api`).
@@ -44,6 +46,8 @@ this Note when a check finds a difference.
     with a `*ConflictError` when the file changed. `Apply` runs a batch all or none.
   - **Author:** only `AppendLog` and `Reopen` take an author for the Log entry they add; ""
     falls back to the git author. `Create`, `Update` and `CloseIssue` add no Log entry.
+    Verified 2026-12-11 at v0.19.0 (`LogOptions.Author`, `ReopenOptions.Author`; `CloseOptions`
+    has no author). A `LogOp` in `Apply` takes the same author.
   - **Outside changes:** every read first brings the index up to date with the files, so a
     pull or hand edit is seen; `Refresh` returns the Issues and Notes changed outside the
     handle.
