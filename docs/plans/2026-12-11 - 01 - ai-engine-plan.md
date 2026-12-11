@@ -87,7 +87,11 @@ A held request waits on `r.Context().Done()` and on a server-owned done channel;
 - `go vet ./internal/fakellm/...`
 **Commit:** `test(fakellm): add a scripted OpenAI-compatible model server`
 
-## 3. One apogee session per AI job
+## 3. One apogee session per AI job — ✅ DONE (2026-12-11)
+
+NOTES (2026-12-11): the plan leaves `settings` unspecified; it is an unexported struct {endpoint, model, apiKey string; efforts map[Kind]string} and runSession looks up the job kind's effort itself (a kind missing from the map sends no effort), so item 4 can build it straight from its Config.
+NOTES (2026-12-11): per the regression guard, the event sink does not accumulate TokenEvent text into the result: Result.Text is the last MessageEvent's text, and the last ErrorEvent's text is the fault text wrapped with errUpstream ("turn abandoned" when apogee reported none); a Close failure after a successful run is returned as an error.
+NOTES (2026-12-11): `go get` raised the go directive to 1.26.11 (apogee's minimum) and bumped golang.org/x/sys and x/text as indirect deps; go.mod is as `go mod tidy` wrote it.
 
 **What:** Recast at the regression check (2026-12-11).
 **Goal:** `internal/assistant` runs one job as one apogee Agent in Ask-Before mode with the hub's own system prompt, the job kind's effort and exactly the tool registry it is given, and returns the answer text; apogee v0.38.1 is required in `go.mod`.
