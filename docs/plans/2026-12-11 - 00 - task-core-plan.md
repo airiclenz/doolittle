@@ -214,7 +214,11 @@ capcom internal/issue/mutate.go — SplitLog; capcom store/types.go — IssueUpd
 **Commit:** `feat(task): update tasks with per-field compare-and-set`
 Depends on item 5.
 
-## 7. Task core: complete, drop, reopen and log
+## 7. Task core: complete, drop, reopen and log — ✅ DONE (2026-12-11)
+
+NOTES (2026-12-11): Complete looks up the first done status from `Store.Config` and passes it as `CloseOptions.Status`, the same path Drop takes for the dropped category, instead of passing `""`; the status chosen is identical. Complete and Drop return `(Task, []string, error)`. A Drop reason that is only whitespace counts as empty and records "Dropped"; Reopen takes no default reason, so a blank one fails with ErrInvalid (the store's refusal, mapped).
+
+NOTES (2026-12-11): capcom's CloseIssue stores no author, so Complete and Drop validate the actor but record it nowhere; only Reopen and AddLogEntry write an authored Log entry.
 
 **What:**
 **Goal:** `Service` completes, drops and reopens a task and appends a Log entry, each recording the acting actor where capcom stores an author.
