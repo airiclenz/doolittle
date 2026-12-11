@@ -44,7 +44,9 @@
 - 5: guard folded (Read first names the exported `Edit.StaleFields`)
 - 6: guard folded (Read first names the exported `Edit.StaleFields` / `Edit.Validate`; item 6 amends Note `d9-ai-proposes` and the Approver line of `building-blocks.md`)
 
-## 1. Areas and projects as task operations
+## 1. Areas and projects as task operations — ✅ DONE (2026-12-11)
+NOTES (2026-12-11): `RetireArea` records "Dropped" for a blank reason, as `Drop` does (the plan left blank reasons unspecified; capcom's CloseOp refuses a blank one). `isArea` takes a task `Summary`, so item 2 can apply it to read results. Status `someday` already sits in the waiting category, so `Ready` excluded it without a code change; the item adds only the test.
+NOTES (2026-12-11): internal/task now holds 19 files with no doc.go package map (pre-existing; not added here).
 
 **What:**
 **Goal:** `task.Service` creates areas (standing Issues at the top of the tree), retires them, and creates projects (Issues carrying the reserved label `project`) as Note D20 defines them; a task set to status `someday` drops out of `Ready`.
