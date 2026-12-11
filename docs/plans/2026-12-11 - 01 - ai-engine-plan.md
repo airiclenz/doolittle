@@ -169,7 +169,10 @@ The integration test scripts a closing text turn after the `create_task` call (p
 **Commit:** `feat(tasktools): add the write tools and the per-kind tool catalogue`
 Depends on items 4 and 5.
 
-## 7. AI status and failing fast when the model server is down
+## 7. AI status and failing fast when the model server is down — ✅ DONE (2026-12-11)
+
+NOTES (2026-12-11): the plan left Check's return value open; it returns nil when the server answers, an error wrapping ErrUnavailable (with the reason) when it does not, ctx's error when ctx ended first, and nil on a Disabled assistant. The probe is GET <endpoint>/v1/models through http.DefaultClient; the pre-job and post-upstream-fault probes live in the new runChecked, which runJob now calls in place of runWithTools.
+NOTES (2026-12-11): added one test beyond the plan's list: a non-2xx model list answer marks the server unavailable, and the probe sends the key as a bearer token.
 
 **What:** Recast at the regression check (2026-12-11).
 **Goal:** the assistant knows whether the model server answers: `Status()` returns `StatusDisabled`, `StatusAvailable` or `StatusUnavailable`; `Check(ctx)` probes and records it; a job whose probe fails returns `ErrUnavailable` at once; `assistant.Disabled()` returns an assistant whose `Run` always fails with `ErrUnavailable`; while a job hangs on a slow server, task operations on the same space still complete.

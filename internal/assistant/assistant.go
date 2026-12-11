@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -34,13 +35,18 @@ type Config struct {
 	Tools ToolSource
 	// Approver decides each tool call that needs approval; nil refuses every one of them.
 	Approver apogee.Approver
-	// Logger receives a line per finished job; nil discards them.
+	// Logger receives a line per finished job and per change of AI status; nil discards them.
 	Logger *slog.Logger
 }
 
 // Assistant runs AI jobs strictly one at a time, in arrival order. Up to queueSize jobs wait
-// behind the running one; a waiting job leaves the queue as soon as its context ends.
+// behind the running one; a waiting job leaves the queue as soon as its context ends. Before
+// each job it probes the model server, and a job the server does not answer for fails at
+// once with ErrUnavailable.
 type Assistant struct {
+	// isDisabled marks an assistant made by Disabled: it has no model server and no worker.
+	isDisabled bool
+
 	server   settings
 	tools    ToolSource
 	approver apogee.Approver
@@ -58,6 +64,12 @@ type Assistant struct {
 	isClosed bool
 	// cancelRunning cancels the running job, with ErrClosed as its cause; nil while idle.
 	cancelRunning context.CancelCauseFunc
+
+	statusMu sync.Mutex
+	// status is what the last probe recorded.
+	status Status
+	// hasProbed is set once a probe has recorded a status, which is always logged.
+	hasProbed bool
 }
 
 // pendingJob is one accepted job and the channel its outcome is delivered on.
@@ -102,9 +114,17 @@ func New(config Config) (*Assistant, error) {
 		wake:       make(chan struct{}, 1),
 		stop:       make(chan struct{}),
 		workerDone: make(chan struct{}),
+		status:     StatusUnavailable,
 	}
 	go assistant.work()
 	return assistant, nil
+}
+
+// Disabled returns the assistant of a hub with no model server configured: its Run always
+// fails with ErrUnavailable, its Status is always StatusDisabled, and its Check and Close do
+// nothing.
+func Disabled() *Assistant {
+	return &Assistant{isDisabled: true, status: StatusDisabled}
 }
 
 // validEfforts checks each configured effort and returns a copy of the map.
@@ -129,7 +149,16 @@ func validEfforts(efforts map[Kind]string) (map[Kind]string, error) {
 // the job waits, the job leaves the queue and Run returns ctx's error; when it ends while the
 // job runs, the run is cancelled. A job still waiting or running when Close is called ends
 // with ErrClosed.
+//
+// A job whose pre-run probe of the model server fails ends at once with an error wrapping
+// ErrUnavailable. A job the server fails mid-run is followed by another probe: when that
+// fails too, the job's error is returned wrapped in ErrUnavailable; when it succeeds, the
+// job's error is returned as it is. On an assistant made by Disabled, Run always fails with
+// ErrUnavailable.
 func (a *Assistant) Run(ctx context.Context, job Job) (Result, error) {
+	if a.isDisabled {
+		return Result{}, ErrUnavailable
+	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -152,8 +181,12 @@ func (a *Assistant) Run(ctx context.Context, job Job) (Result, error) {
 }
 
 // Close stops taking jobs, cancels the running job, fails every waiting job with ErrClosed
-// and returns once the worker has stopped. Later calls only wait for the worker.
+// and returns once the worker has stopped. Later calls only wait for the worker. On an
+// assistant made by Disabled it does nothing.
 func (a *Assistant) Close() {
+	if a.isDisabled {
+		return
+	}
 	a.mu.Lock()
 	if a.isClosed {
 		a.mu.Unlock()
@@ -257,7 +290,7 @@ func (a *Assistant) finishRunning() {
 // runJob runs one job and logs how it ended. A run cancelled by Close ends with ErrClosed.
 func (a *Assistant) runJob(runCtx context.Context, pending *pendingJob) jobOutcome {
 	started := time.Now()
-	result, err := a.runWithTools(runCtx, pending.job)
+	result, err := a.runChecked(runCtx, pending.job)
 	if err != nil && pending.ctx.Err() == nil && context.Cause(runCtx) == ErrClosed {
 		err = ErrClosed
 	}
@@ -273,6 +306,23 @@ func (a *Assistant) runJob(runCtx context.Context, pending *pendingJob) jobOutco
 		a.logger.Info("ai job done", attributes...)
 	}
 	return jobOutcome{result: result, err: err}
+}
+
+// runChecked runs job when a probe finds the model server answering. When the run fails
+// upstream it probes again, and wraps the run's error in ErrUnavailable when that probe
+// fails: a fault on a server that still answers is the job's own.
+func (a *Assistant) runChecked(ctx context.Context, job Job) (Result, error) {
+	if err := a.probe(ctx); err != nil {
+		return Result{}, err
+	}
+	result, err := a.runWithTools(ctx, job)
+	if !errors.Is(err, errUpstream) {
+		return result, err
+	}
+	if probeErr := a.probe(ctx); errors.Is(probeErr, ErrUnavailable) {
+		return Result{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	return result, err
 }
 
 // runWithTools fetches the job's tools and runs it as one session.
