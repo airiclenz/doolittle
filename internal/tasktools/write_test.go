@@ -2,21 +2,30 @@ package tasktools
 
 import (
 	"context"
+	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/airiclenz/apogee"
-	"github.com/airiclenz/capcom/store"
 
+	"github.com/airiclenz/doolittle/internal/proposal"
 	"github.com/airiclenz/doolittle/internal/space"
 	"github.com/airiclenz/doolittle/internal/task"
+	"github.com/airiclenz/doolittle/internal/timefield"
 )
 
-// writeToolNamed returns the write tool called name, bound to the test space.
-func writeToolNamed(t *testing.T, service *task.Service, name string) apogee.Tool {
+// writeToolNamed returns the write tool called name, bound to the test space
+// and recording into draft.
+func writeToolNamed(
+	t *testing.T,
+	service *task.Service,
+	draft *proposal.Draft,
+	name string,
+) apogee.Tool {
 	t.Helper()
-	for _, tool := range WriteTools(service, testSpaceID) {
+	for _, tool := range WriteTools(service, testSpaceID, draft) {
 		if tool.Name() == name {
 			return tool
 		}
@@ -36,26 +45,50 @@ func readTask(t *testing.T, service *task.Service, id string) task.Task {
 	return current
 }
 
-// issueBody returns the body of the task id as the store holds it, Log
-// included.
-func issueBody(t *testing.T, data *store.Store, id string) string {
+// etags returns the etag of every task the test space holds, closed ones
+// included, by task id: two equal results mean nothing was written between
+// them.
+func etags(t *testing.T, service *task.Service) map[string]string {
 	t.Helper()
-	issue, err := data.Issue(context.Background(), id)
+	nodes, err := service.Tree(context.Background(), testSpaceID, true)
 	if err != nil {
-		t.Fatalf("Issue(%s) = %v", id, err)
+		t.Fatalf("Tree() = %v", err)
 	}
-	return issue.Body
+	tags := make(map[string]string)
+	for len(nodes) > 0 {
+		tags[nodes[0].ID] = readTask(t, service, nodes[0].ID).ETag
+		nodes = append(nodes[1:], nodes[0].Children...)
+	}
+	return tags
 }
 
-func TestWriteTools_Every_NotReadOnlyWithObjectSchema(t *testing.T) {
+// pending returns change as a draft records it: numbered and pending.
+func pending(number int, change proposal.Change) proposal.Change {
+	change.Number = number
+	change.Outcome = proposal.Outcome{State: proposal.StatePending}
+	return change
+}
+
+// moment parses text as a timefield.Moment and fails the test when it does
+// not parse.
+func moment(t *testing.T, text string) *timefield.Moment {
+	t.Helper()
+	value, err := timefield.ParseMoment(text)
+	if err != nil {
+		t.Fatalf("ParseMoment(%s) = %v", text, err)
+	}
+	return &value
+}
+
+func TestWriteTools_Every_ReadOnlyWithObjectSchema(t *testing.T) {
 	t.Parallel()
-	tools := WriteTools(task.New(nil), testSpaceID)
+	tools := WriteTools(task.New(nil), testSpaceID, proposal.NewDraft(testSpaceID))
 
 	names := make([]string, 0, len(tools))
 	for _, tool := range tools {
 		names = append(names, tool.Name())
-		if apogee.IsReadOnly(tool) {
-			t.Errorf("%s is read-only", tool.Name())
+		if !apogee.IsReadOnly(tool) {
+			t.Errorf("%s is not read-only", tool.Name())
 		}
 		var schema map[string]any
 		decodeContent(t, apogee.ToolResult{Content: string(tool.Schema())}, &schema)
@@ -73,43 +106,141 @@ func TestWriteTools_Every_NotReadOnlyWithObjectSchema(t *testing.T) {
 	}
 }
 
-func TestCreateTask_AllFields_Created(t *testing.T) {
+func TestWriteTools_EachTool_RecordsItsChangeAndWritesNothing(t *testing.T) {
 	t.Parallel()
 	service := newService(t)
-	tool := writeToolNamed(t, service, createTaskName)
-
-	result := execute(t, tool, `{"title": "Buy oat milk", "notes": "The barista kind.",
-		"priority": 1, "labels": ["shop"], "due": "2026-12-24", "recur": "FREQ=WEEKLY"}`)
-
-	var answered struct {
-		ID string `json:"id"`
+	trip := createTask(t, service, task.NewTask{Title: "Plan the trip"})
+	paint := createTask(t, service, task.NewTask{Title: "Buy paint"})
+	fence := createTask(t, service, task.NewTask{Title: "Paint the fence"})
+	brushes := createTask(t, service, task.NewTask{Title: "Clean the brushes"})
+	sanded := createTask(t, service, task.NewTask{Title: "Sand the fence"})
+	ctx := context.Background()
+	if _, err := service.AddDependency(ctx, testSpaceID, testActor, fence.ID, paint.ID); err != nil {
+		t.Fatalf("AddDependency() = %v", err)
 	}
-	decodeContent(t, result, &answered)
-	created := readTask(t, service, answered.ID)
-	if created.Title != "Buy oat milk" || created.Notes != "The barista kind." ||
-		created.Priority != 1 || !slices.Equal(created.Labels, []string{"shop"}) ||
-		fieldText(created.Due) != "2026-12-24" || fieldText(created.Recur) != "FREQ=WEEKLY" ||
-		created.ParentID != space.InboxID {
-		t.Errorf("created = %+v", created)
+	if _, _, err := service.Complete(ctx, testSpaceID, testActor, sanded.ID); err != nil {
+		t.Fatalf("Complete() = %v", err)
+	}
+	openStatus := readTask(t, service, paint.ID).Status
+	closedStatus := readTask(t, service, sanded.ID).Status
+	priority := 1
+	tests := []struct {
+		name string
+		tool string
+		args string
+		want proposal.Change
+	}{
+		{
+			"create_task with every field",
+			createTaskName,
+			`{"title": "Buy oat milk", "parent": "` + trip.ID + `", "notes": "The barista kind.",
+				"priority": 1, "labels": ["shop"], "due": "2026-12-24"}`,
+			proposal.Change{Op: proposal.OpCreate, Create: &task.NewTask{
+				Parent:   trip.ID,
+				Title:    "Buy oat milk",
+				Notes:    "The barista kind.",
+				Priority: &priority,
+				Labels:   []string{"shop"},
+				Due:      moment(t, "2026-12-24"),
+			}},
+		},
+		{
+			"update_task with seen values held",
+			updateTaskName,
+			`{"id": "` + paint.ID + `", "title": {"seen": "Buy paint", "new": "Buy oil paint"}}`,
+			proposal.Change{Op: proposal.OpUpdate, Task: paint.ID, Edit: &task.Edit{
+				Title: &task.Change[string]{Seen: "Buy paint", New: "Buy oil paint"},
+			}},
+		},
+		{
+			"move_task named by id prefixes",
+			moveTaskName,
+			`{"id": "` + fence.ID[:len(fence.ID)-1] + `", "parent": "` + trip.ID[:len(trip.ID)-1] + `"}`,
+			proposal.Change{
+				Op: proposal.OpMove, Task: fence.ID, SeenParent: space.InboxID, Parent: trip.ID,
+			},
+		},
+		{
+			"add_dependency",
+			addDependencyName,
+			`{"id": "` + fence.ID + `", "dep": "` + brushes.ID + `"}`,
+			proposal.Change{Op: proposal.OpAddDependency, Task: fence.ID, Dep: brushes.ID},
+		},
+		{
+			"remove_dependency",
+			removeDependencyName,
+			`{"id": "` + fence.ID + `", "dep": "` + paint.ID + `"}`,
+			proposal.Change{Op: proposal.OpRemoveDependency, Task: fence.ID, Dep: paint.ID},
+		},
+		{
+			"complete_task",
+			completeTaskName,
+			`{"id": "` + paint.ID + `"}`,
+			proposal.Change{Op: proposal.OpComplete, Task: paint.ID, SeenStatus: openStatus},
+		},
+		{
+			"drop_task",
+			dropTaskName,
+			`{"id": "` + fence.ID + `", "reason": "The fence is gone."}`,
+			proposal.Change{
+				Op: proposal.OpDrop, Task: fence.ID, SeenStatus: openStatus, Reason: "The fence is gone.",
+			},
+		},
+		{
+			"reopen_task",
+			reopenTaskName,
+			`{"id": "` + sanded.ID + `", "reason": "It peeled."}`,
+			proposal.Change{
+				Op: proposal.OpReopen, Task: sanded.ID, SeenStatus: closedStatus, Reason: "It peeled.",
+			},
+		},
+		{
+			"add_log_entry",
+			addLogEntryName,
+			`{"id": "` + fence.ID + `", "text": "First coat done."}`,
+			proposal.Change{Op: proposal.OpLog, Task: fence.ID, Text: "First coat done."},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			draft := proposal.NewDraft(testSpaceID)
+			before := etags(t, service)
+
+			result := execute(t, writeToolNamed(t, service, draft, tt.tool), tt.args)
+
+			if result.IsError {
+				t.Fatalf("result = %+v, want the change proposed", result)
+			}
+			var answered proposedResult
+			decodeContent(t, result, &answered)
+			if answered.Proposed != 1 {
+				t.Errorf("proposed = %d, want 1", answered.Proposed)
+			}
+			want := []proposal.Change{pending(1, tt.want)}
+			if got := draft.Changes(); !reflect.DeepEqual(got, want) {
+				t.Errorf("changes = %+v, want %+v", got, want)
+			}
+			if after := etags(t, service); !maps.Equal(after, before) {
+				t.Errorf("tasks after the call = %v, want them unwritten: %v", after, before)
+			}
+		})
 	}
 }
 
-func TestUpdateTask_SeenValuesHeld_FieldsChanged(t *testing.T) {
+func TestCreateTask_TwoCreates_AnswersEachRef(t *testing.T) {
 	t.Parallel()
 	service := newService(t)
-	current := createTask(t, service, task.NewTask{Title: "Buy milk"})
-	tool := writeToolNamed(t, service, updateTaskName)
+	draft := proposal.NewDraft(testSpaceID)
+	tool := writeToolNamed(t, service, draft, createTaskName)
 
-	execute(t, tool, `{"id": "`+current.ID+`",
-		"title": {"seen": "Buy milk", "new": "Buy oat milk"},
-		"priority": {"seen": 2, "new": 0},
-		"labels": {"seen": [], "new": ["shop"]},
-		"due": {"seen": "", "new": "2026-12-24"}}`)
+	execute(t, tool, `{"title": "Plan the trip"}`)
+	result := execute(t, tool, `{"title": "Book the train", "parent": "@new-1"}`)
 
-	updated := readTask(t, service, current.ID)
-	if updated.Title != "Buy oat milk" || updated.Priority != 0 ||
-		!slices.Equal(updated.Labels, []string{"shop"}) || fieldText(updated.Due) != "2026-12-24" {
-		t.Errorf("updated = %+v", updated)
+	var answered proposedResult
+	decodeContent(t, result, &answered)
+	if answered != (proposedResult{Proposed: 2, Ref: "@new-2"}) {
+		t.Errorf("answer = %+v, want change 2 with ref @new-2", answered)
 	}
 }
 
@@ -117,134 +248,65 @@ func TestUpdateTask_StaleSeenValue_ErrorResultAndNothingWritten(t *testing.T) {
 	t.Parallel()
 	service := newService(t)
 	current := createTask(t, service, task.NewTask{Title: "Buy milk"})
-	tool := writeToolNamed(t, service, updateTaskName)
+	draft := proposal.NewDraft(testSpaceID)
+	tool := writeToolNamed(t, service, draft, updateTaskName)
 
 	result := execute(t, tool, `{"id": "`+current.ID+`",
 		"title": {"seen": "Buy bread", "new": "Buy oat milk"}}`)
 
-	if !result.IsError || !strings.Contains(result.Content, "changed since it was read") {
-		t.Errorf("result = %+v, want a conflict error", result)
+	if !result.IsError || !strings.Contains(result.Content, "changed since it was read: title") {
+		t.Errorf("result = %+v, want a conflict error naming title", result)
+	}
+	if changes := draft.Changes(); len(changes) != 0 {
+		t.Errorf("changes = %+v, want none recorded", changes)
 	}
 	if got := readTask(t, service, current.ID).Title; got != "Buy milk" {
 		t.Errorf("title = %q, want it unchanged", got)
 	}
 }
 
-func TestMoveTask_UnderAnotherTask_ParentChanged(t *testing.T) {
+func TestUpdateTask_ProposedTask_RecordedWithoutReading(t *testing.T) {
 	t.Parallel()
 	service := newService(t)
-	parent := createTask(t, service, task.NewTask{Title: "Plan the trip"})
-	child := createTask(t, service, task.NewTask{Title: "Book the train"})
-	tool := writeToolNamed(t, service, moveTaskName)
+	draft := proposal.NewDraft(testSpaceID)
+	execute(t, writeToolNamed(t, service, draft, createTaskName), `{"title": "Buy milk"}`)
 
-	execute(t, tool, `{"id": "`+child.ID+`", "parent": "`+parent.ID+`"}`)
+	result := execute(t, writeToolNamed(t, service, draft, updateTaskName),
+		`{"id": "@new-1", "title": {"seen": "Buy milk", "new": "Buy oat milk"}}`)
 
-	if got := readTask(t, service, child.ID).ParentID; got != parent.ID {
-		t.Errorf("parent = %q, want %q", got, parent.ID)
+	changes := draft.Changes()
+	if result.IsError || len(changes) != 2 || changes[1].Task != "@new-1" {
+		t.Errorf("result = %+v, changes = %+v, want an update of @new-1", result, changes)
 	}
 }
 
-func TestAddDependency_OtherTask_DependsOnIt(t *testing.T) {
+func TestMoveTask_ProposedTask_SeenParentFromItsCreate(t *testing.T) {
 	t.Parallel()
 	service := newService(t)
-	first := createTask(t, service, task.NewTask{Title: "Buy paint"})
-	second := createTask(t, service, task.NewTask{Title: "Paint the fence"})
-	tool := writeToolNamed(t, service, addDependencyName)
-
-	execute(t, tool, `{"id": "`+second.ID+`", "dep": "`+first.ID+`"}`)
-
-	if got := readTask(t, service, second.ID).Deps; !slices.Equal(got, []string{first.ID}) {
-		t.Errorf("deps = %v, want [%s]", got, first.ID)
+	trip := createTask(t, service, task.NewTask{Title: "Plan the trip"})
+	tests := []struct {
+		name           string
+		createArgs     string
+		wantSeenParent string
+	}{
+		{"created below a task", `{"title": "Book the train", "parent": "` + trip.ID + `"}`, trip.ID},
+		{"created in the inbox", `{"title": "Book the train"}`, space.InboxID},
 	}
-}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			draft := proposal.NewDraft(testSpaceID)
+			execute(t, writeToolNamed(t, service, draft, createTaskName), tt.createArgs)
 
-func TestRemoveDependency_HeldDependency_Removed(t *testing.T) {
-	t.Parallel()
-	service := newService(t)
-	first := createTask(t, service, task.NewTask{Title: "Buy paint"})
-	second := createTask(t, service, task.NewTask{Title: "Paint the fence"})
-	_, err := service.AddDependency(context.Background(), testSpaceID, testActor, second.ID, first.ID)
-	if err != nil {
-		t.Fatalf("AddDependency() = %v", err)
-	}
-	tool := writeToolNamed(t, service, removeDependencyName)
+			execute(t, writeToolNamed(t, service, draft, moveTaskName), `{"id": "@new-1"}`)
 
-	execute(t, tool, `{"id": "`+second.ID+`", "dep": "`+first.ID+`"}`)
-
-	if got := readTask(t, service, second.ID).Deps; len(got) != 0 {
-		t.Errorf("deps = %v, want none", got)
-	}
-}
-
-func TestCompleteTask_OpenTask_DoneAndDependentReady(t *testing.T) {
-	t.Parallel()
-	service := newService(t)
-	first := createTask(t, service, task.NewTask{Title: "Buy paint"})
-	second := createTask(t, service, task.NewTask{Title: "Paint the fence"})
-	_, err := service.AddDependency(context.Background(), testSpaceID, testActor, second.ID, first.ID)
-	if err != nil {
-		t.Fatalf("AddDependency() = %v", err)
-	}
-	tool := writeToolNamed(t, service, completeTaskName)
-
-	result := execute(t, tool, `{"id": "`+first.ID+`"}`)
-
-	var answered struct {
-		MadeReady []string `json:"made_ready"`
-	}
-	decodeContent(t, result, &answered)
-	if !slices.Equal(answered.MadeReady, []string{second.ID}) {
-		t.Errorf("made_ready = %v, want [%s]", answered.MadeReady, second.ID)
-	}
-	if got := readTask(t, service, first.ID).Category; got != string(store.CategoryDone) {
-		t.Errorf("category = %q, want done", got)
-	}
-}
-
-func TestDropTask_WithReason_DroppedWithIt(t *testing.T) {
-	t.Parallel()
-	service := newService(t)
-	current := createTask(t, service, task.NewTask{Title: "Paint the fence"})
-	tool := writeToolNamed(t, service, dropTaskName)
-
-	execute(t, tool, `{"id": "`+current.ID+`", "reason": "The fence is gone."}`)
-
-	dropped := readTask(t, service, current.ID)
-	if dropped.Category != string(store.CategoryDropped) || dropped.Reason != "The fence is gone." {
-		t.Errorf("dropped = %+v", dropped.Summary)
-	}
-}
-
-func TestReopenTask_ClosedTask_ReopenedAndLoggedByAI(t *testing.T) {
-	t.Parallel()
-	service, data := newSpace(t)
-	current := createTask(t, service, task.NewTask{Title: "Paint the fence"})
-	_, _, err := service.Complete(context.Background(), testSpaceID, testActor, current.ID)
-	if err != nil {
-		t.Fatalf("Complete() = %v", err)
-	}
-	tool := writeToolNamed(t, service, reopenTaskName)
-
-	execute(t, tool, `{"id": "`+current.ID+`", "reason": "It peeled."}`)
-
-	if got := readTask(t, service, current.ID).Category; got != string(store.CategoryTodo) {
-		t.Errorf("category = %q, want todo", got)
-	}
-	if body := issueBody(t, data, current.ID); !strings.Contains(body, " ai: reopened: It peeled.") {
-		t.Errorf("body holds no Log entry by ai:\n%s", body)
-	}
-}
-
-func TestAddLogEntry_Text_LoggedByAI(t *testing.T) {
-	t.Parallel()
-	service, data := newSpace(t)
-	current := createTask(t, service, task.NewTask{Title: "Paint the fence"})
-	tool := writeToolNamed(t, service, addLogEntryName)
-
-	execute(t, tool, `{"id": "`+current.ID+`", "text": "First coat done."}`)
-
-	if body := issueBody(t, data, current.ID); !strings.Contains(body, " ai: First coat done.") {
-		t.Errorf("body holds no Log entry by ai:\n%s", body)
+			want := pending(2, proposal.Change{
+				Op: proposal.OpMove, Task: "@new-1", SeenParent: tt.wantSeenParent,
+			})
+			if changes := draft.Changes(); len(changes) != 2 || !reflect.DeepEqual(changes[1], want) {
+				t.Errorf("changes = %+v, want the move %+v", changes, want)
+			}
+		})
 	}
 }
 
@@ -263,6 +325,7 @@ func TestWriteTools_BadArguments_ErrorResult(t *testing.T) {
 		{"blank reopen reason", reopenTaskName, `{"id": "x", "reason": " "}`, "reason is required"},
 		{"unknown key", moveTaskName, `{"id": "x", "under": "y"}`, "invalid arguments"},
 		{"bad due", createTaskName, `{"title": "a", "due": "soon"}`, "due"},
+		{"blank title", createTaskName, `{"title": " "}`, "needs a title"},
 		{
 			"change without seen",
 			updateTaskName,
@@ -276,15 +339,21 @@ func TestWriteTools_BadArguments_ErrorResult(t *testing.T) {
 			"recur.new",
 		},
 		{"unknown task", addLogEntryName, `{"id": "no-such-task", "text": "hi"}`, "no-such-task"},
+		{"unissued ref", addLogEntryName, `{"id": "@new-1", "text": "hi"}`, "@new-1"},
+		{"close a proposed task", completeTaskName, `{"id": "@new-1"}`, "this proposal creates"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
+			draft := proposal.NewDraft(testSpaceID)
 
-			result := execute(t, writeToolNamed(t, service, tt.tool), tt.args)
+			result := execute(t, writeToolNamed(t, service, draft, tt.tool), tt.args)
 
 			if !result.IsError || !strings.Contains(result.Content, tt.wantText) {
 				t.Errorf("result = %+v, want an error holding %q", result, tt.wantText)
+			}
+			if changes := draft.Changes(); len(changes) != 0 {
+				t.Errorf("changes = %+v, want none recorded", changes)
 			}
 		})
 	}
@@ -293,7 +362,7 @@ func TestWriteTools_BadArguments_ErrorResult(t *testing.T) {
 func TestWriteTools_CancelledContext_ReturnsError(t *testing.T) {
 	t.Parallel()
 	service := newService(t)
-	tool := writeToolNamed(t, service, createTaskName)
+	tool := writeToolNamed(t, service, proposal.NewDraft(testSpaceID), createTaskName)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 

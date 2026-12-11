@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/airiclenz/apogee"
 
+	"github.com/airiclenz/doolittle/internal/proposal"
+	"github.com/airiclenz/doolittle/internal/space"
 	"github.com/airiclenz/doolittle/internal/task"
 	"github.com/airiclenz/doolittle/internal/timefield"
 )
@@ -26,32 +29,42 @@ const (
 	addLogEntryName      = "add_log_entry"
 )
 
-// aiActor is who every write tool acts as, so a Log entry a write records is
-// authored "ai".
-var aiActor = task.Actor{Kind: task.ActorAI}
+// proposedNote closes every write tool's description: it tells the model that
+// the tool proposes the change rather than making it.
+const proposedNote = " The change is only proposed: it applies once the user accepts it. " +
+	"The answer gives its number in the proposal."
 
-// WriteTools returns the tools that change the tasks of the space spaceID
-// through service, acting as the AI: create_task, update_task, move_task,
-// add_dependency, remove_dependency, complete_task, drop_task, reopen_task and
-// add_log_entry, in that order. None is read-only, so apogee asks its
-// Approver before each call runs. No tool removes a task.
-func WriteTools(service *task.Service, spaceID string) []apogee.Tool {
+// refMarker opens every ref, the name "@new-<n>" a proposal gives the task its
+// n-th create makes. No task id starts with it.
+const refMarker = "@"
+
+// WriteTools returns the tools that propose changes to the tasks of the space
+// spaceID: create_task, update_task, move_task, add_dependency,
+// remove_dependency, complete_task, drop_task, reopen_task and add_log_entry,
+// in that order. Each records its change into draft, after reading through
+// service the tasks the call names, and writes nothing; the change applies
+// only once the user accepts the proposal. So every tool is read-only and
+// apogee asks no Approver before a call runs. A task id a call names may be
+// the ref of a create recorded before it, except for complete_task,
+// drop_task and reopen_task. No tool removes a task.
+func WriteTools(service *task.Service, spaceID string, draft *proposal.Draft) []apogee.Tool {
+	p := proposer{service: service, spaceID: spaceID, draft: draft}
 	return []apogee.Tool{
-		createTaskTool(service, spaceID),
-		updateTaskTool(service, spaceID),
-		moveTaskTool(service, spaceID),
-		addDependencyTool(service, spaceID),
-		removeDependencyTool(service, spaceID),
-		completeTaskTool(service, spaceID),
-		dropTaskTool(service, spaceID),
-		reopenTaskTool(service, spaceID),
-		addLogEntryTool(service, spaceID),
+		createTaskTool(p),
+		updateTaskTool(p),
+		moveTaskTool(p),
+		addDependencyTool(p),
+		removeDependencyTool(p),
+		completeTaskTool(p),
+		dropTaskTool(p),
+		reopenTaskTool(p),
+		addLogEntryTool(p),
 	}
 }
 
 // writeTool is one write tool: what the model reads about it, and apply,
-// which carries out a call whose arguments decoded into A and returns the
-// value the tool answers with as JSON.
+// which records the change a call whose arguments decoded into A proposes and
+// returns the value the tool answers with as JSON.
 type writeTool[A any] struct {
 	name        string
 	description string
@@ -74,25 +87,125 @@ func (tool writeTool[A]) Schema() json.RawMessage {
 	return json.RawMessage(tool.schema)
 }
 
-// ReadOnly reports false: a write tool changes tasks, so each call needs
-// approval.
+// ReadOnly reports true: a write tool only records a proposed change and
+// writes nothing, so a call needs no approval; the user decides when
+// accepting the proposal.
 func (writeTool[A]) ReadOnly() bool {
-	return false
+	return true
 }
 
-// Execute decodes the call's arguments, applies them and answers with the
-// written result as JSON.
+// Execute decodes the call's arguments, records the change they propose and
+// answers with what apply returned as JSON. A call whose ctx has already ended
+// records nothing and returns ctx's error.
 func (tool writeTool[A]) Execute(ctx context.Context, call apogee.ToolCall) (apogee.ToolResult, error) {
+	if err := ctx.Err(); err != nil {
+		return apogee.ToolResult{}, err
+	}
 	var args A
 	if err := decodeArgs(call.Arguments, &args); err != nil {
 		return errorResult(ctx, call.ID, err)
 	}
 
-	written, err := tool.apply(ctx, args)
+	answer, err := tool.apply(ctx, args)
 	if err != nil {
 		return errorResult(ctx, call.ID, err)
 	}
-	return jsonResult(call.ID, written)
+	return jsonResult(call.ID, answer)
+}
+
+// proposedResult is what a write tool answers with: the number of the change
+// it recorded and, for create_task, the ref of the task it proposes.
+type proposedResult struct {
+	Proposed int    `json:"proposed"`
+	Ref      string `json:"ref,omitempty"`
+}
+
+// proposer is what every write tool holds: the Service it reads the tasks a
+// call names through, the space it is bound to and the draft it records into.
+type proposer struct {
+	service *task.Service
+	spaceID string
+	draft   *proposal.Draft
+}
+
+// taskID returns the id to record for id: "" and a ref as they are, a ref left
+// for the draft to check, and any other id as the full id of the task it names,
+// read through the Service. It fails with the Service's error for an id that
+// names no task or several.
+func (p proposer) taskID(ctx context.Context, id string) (string, error) {
+	if id == "" || isRef(id) {
+		return id, nil
+	}
+	current, err := p.service.Get(ctx, p.spaceID, id)
+	if err != nil {
+		return "", err
+	}
+	return current.ID, nil
+}
+
+// parentAsSeen returns the id to record for id and the parent the task it
+// names sits under: for a ref, the parent its create places it under, the inbox
+// when that create gives none; for any other id, the parent of the task as read
+// through the Service. It fails with the Service's error for an id that names
+// no task or several.
+func (p proposer) parentAsSeen(ctx context.Context, id string) (string, string, error) {
+	if !isRef(id) {
+		current, err := p.service.Get(ctx, p.spaceID, id)
+		if err != nil {
+			return "", "", err
+		}
+		return current.ID, current.ParentID, nil
+	}
+
+	created, isIssued := p.createOf(id)
+	switch {
+	case !isIssued:
+		// No create made the ref, so the draft refuses the change it is recorded in.
+		return id, "", nil
+	case created.Create.Parent == "":
+		return id, space.InboxID, nil
+	}
+	return id, created.Create.Parent, nil
+}
+
+// statusAsSeen returns the full id of the task id names and its status, as read
+// through the Service. It fails with the Service's error for an id that names
+// no task or several, and matching task.ErrInvalid for a ref: a task the
+// proposal creates has no status the AI read.
+func (p proposer) statusAsSeen(ctx context.Context, id string) (string, string, error) {
+	if isRef(id) {
+		return "", "", fmt.Errorf(
+			"%w: %s is a task this proposal creates; it cannot be completed, dropped or reopened",
+			task.ErrInvalid,
+			id,
+		)
+	}
+	current, err := p.service.Get(ctx, p.spaceID, id)
+	if err != nil {
+		return "", "", err
+	}
+	return current.ID, current.Status, nil
+}
+
+// createOf returns the create change of the draft that made ref and true, or
+// false when none did.
+func (p proposer) createOf(ref string) (proposal.Change, bool) {
+	creates := 0
+	for _, change := range p.draft.Changes() {
+		if change.Op != proposal.OpCreate {
+			continue
+		}
+		creates++
+		if ref == refMarker+"new-"+strconv.Itoa(creates) {
+			return change, true
+		}
+	}
+	return proposal.Change{}, false
+}
+
+// isRef reports whether id is a ref rather than a task id.
+func isRef(id string) bool {
+	return strings.HasPrefix(id, refMarker)
 }
 
 // createArgs are create_task's arguments.
@@ -107,17 +220,51 @@ type createArgs struct {
 	Recur    string   `json:"recur"`
 }
 
-// createTaskTool returns create_task, which creates a task.
-func createTaskTool(service *task.Service, spaceID string) apogee.Tool {
+// newTask returns the task.NewTask the arguments describe, its Parent as
+// given. It fails with an invalid-arguments error naming every time field
+// whose text does not parse, and as task.Edit.Validate does for a blank title
+// or notes a task cannot hold.
+func (args createArgs) newTask() (task.NewTask, error) {
+	due, dueErr := parsedOf("due", args.Due, timefield.ParseMoment)
+	start, startErr := parsedOf("start", args.Start, timefield.ParseMoment)
+	recur, recurErr := parsedOf("recur", args.Recur, timefield.ParseRule)
+	if err := errors.Join(dueErr, startErr, recurErr); err != nil {
+		return task.NewTask{}, err
+	}
+	// Checked as an edit setting the same title and notes, so a create the
+	// Service would refuse fails now rather than once the user accepts it.
+	content := task.Edit{
+		Title: &task.Change[string]{New: args.Title},
+		Notes: &task.Change[string]{New: args.Notes},
+	}
+	if err := content.Validate(); err != nil {
+		return task.NewTask{}, err
+	}
+
+	return task.NewTask{
+		Parent:   args.Parent,
+		Title:    args.Title,
+		Notes:    args.Notes,
+		Priority: args.Priority,
+		Labels:   args.Labels,
+		Due:      due,
+		Start:    start,
+		Recur:    recur,
+	}, nil
+}
+
+// createTaskTool returns create_task, which proposes creating a task.
+func createTaskTool(p proposer) apogee.Tool {
 	return writeTool[createArgs]{
 		name: createTaskName,
-		description: "Create a task and answer with it as written. Without a parent it goes " +
-			"into the inbox. Its id is made from its title.",
+		description: "Propose creating a task. Without a parent it goes into the inbox. " +
+			"The answer also gives the task's ref, such as @new-1: later calls may name the " +
+			"task by it, as an id or a parent." + proposedNote,
 		schema: `{
   "type": "object",
   "properties": {
     "title": {"type": "string", "description": "The task's title."},
-    "parent": {"type": "string", "description": "The id of the task to create it below; omit for the inbox."},
+    "parent": {"type": "string", "description": "The id or ref of the task to create it below; omit for the inbox."},
     "notes": {"type": "string", "description": "The task's notes, in markdown."},
     "priority": {"type": "integer", "minimum": 0, "maximum": 4, "description": "0 is the most urgent, 4 the least; defaults to 2."},
     "labels": {"type": "array", "items": {"type": "string"}, "description": "The task's labels."},
@@ -129,27 +276,20 @@ func createTaskTool(service *task.Service, spaceID string) apogee.Tool {
   "additionalProperties": false
 }`,
 		apply: func(ctx context.Context, args createArgs) (any, error) {
-			due, dueErr := parsedOf("due", args.Due, timefield.ParseMoment)
-			start, startErr := parsedOf("start", args.Start, timefield.ParseMoment)
-			recur, recurErr := parsedOf("recur", args.Recur, timefield.ParseRule)
-			if err := errors.Join(dueErr, startErr, recurErr); err != nil {
-				return nil, err
-			}
-
-			created, err := service.Create(ctx, spaceID, aiActor, task.NewTask{
-				Parent:   args.Parent,
-				Title:    args.Title,
-				Notes:    args.Notes,
-				Priority: args.Priority,
-				Labels:   args.Labels,
-				Due:      due,
-				Start:    start,
-				Recur:    recur,
-			})
+			spec, err := args.newTask()
 			if err != nil {
 				return nil, err
 			}
-			return taskFrom(created), nil
+			if spec.Parent, err = p.taskID(ctx, args.Parent); err != nil {
+				return nil, err
+			}
+
+			ref, err := p.draft.Create(spec)
+			if err != nil {
+				return nil, err
+			}
+			created, _ := p.createOf(ref)
+			return proposedResult{Proposed: created.Number, Ref: ref}, nil
 		},
 	}
 }
@@ -205,9 +345,10 @@ func (args updateArgs) edit() (task.Edit, error) {
 	}, nil
 }
 
-// updateTaskTool returns update_task, which changes a task's fields, each
-// only while it still holds the value the model read (decision D23).
-func updateTaskTool(service *task.Service, spaceID string) apogee.Tool {
+// updateTaskTool returns update_task, which proposes changing a task's
+// fields, each only while it still holds the value the model read (decision
+// D23).
+func updateTaskTool(p proposer) apogee.Tool {
 	pair := func(valueSchema string, meaning string) string {
 		return `{"type": "object", "description": "` + meaning + `", "properties": ` +
 			`{"seen": ` + valueSchema + `, "new": ` + valueSchema + `}, ` +
@@ -216,15 +357,15 @@ func updateTaskTool(service *task.Service, spaceID string) apogee.Tool {
 	timeMeaning := ` As written by get_task; \"\" for none.`
 	return writeTool[updateArgs]{
 		name: updateTaskName,
-		description: "Change fields of a task and answer with it as written. Give each field " +
-			"to change as seen, the value you read with get_task, and new, the value to set; " +
-			"fields left out stay as they are. When a field no longer holds its seen value " +
-			"nothing is written: read the task again and retry. The status cannot close or " +
-			"reopen a task; complete_task, drop_task and reopen_task do that.",
+		description: "Propose changing fields of a task. Give each field to change as seen, " +
+			"the value you read with get_task, and new, the value to set; fields left out " +
+			"stay as they are. When a field no longer holds its seen value nothing is " +
+			"proposed: read the task again and retry. The status cannot close or reopen a " +
+			"task; complete_task, drop_task and reopen_task do that." + proposedNote,
 		schema: `{
   "type": "object",
   "properties": {
-    "id": {"type": "string", "description": "The id of the task to change."},
+    "id": {"type": "string", "description": "The id or ref of the task to change."},
     "title": ` + pair(`{"type": "string"}`, "The title.") + `,
     "notes": ` + pair(`{"type": "string"}`, "The notes, in markdown, without the Log.") + `,
     "status": ` + pair(`{"type": "string"}`, "The status.") + `,
@@ -246,11 +387,25 @@ func updateTaskTool(service *task.Service, spaceID string) apogee.Tool {
 				return nil, err
 			}
 
-			written, err := service.Update(ctx, spaceID, aiActor, args.ID, edit)
+			// A ref names a task the proposal creates, which holds no value the
+			// AI read; every other task must still hold the seen values.
+			id := args.ID
+			if !isRef(id) {
+				current, err := p.service.Get(ctx, p.spaceID, id)
+				if err != nil {
+					return nil, err
+				}
+				if stale := edit.StaleFields(current); len(stale) > 0 {
+					return nil, &task.ConflictError{Fields: stale, Current: current}
+				}
+				id = current.ID
+			}
+
+			number, err := p.draft.Update(id, edit)
 			if err != nil {
 				return nil, err
 			}
-			return taskFrom(written), nil
+			return proposedResult{Proposed: number}, nil
 		},
 	}
 }
@@ -261,17 +416,17 @@ type moveArgs struct {
 	Parent string `json:"parent"`
 }
 
-// moveTaskTool returns move_task, which moves a task in the tree.
-func moveTaskTool(service *task.Service, spaceID string) apogee.Tool {
+// moveTaskTool returns move_task, which proposes moving a task in the tree.
+func moveTaskTool(p proposer) apogee.Tool {
 	return writeTool[moveArgs]{
 		name: moveTaskName,
-		description: "Move a task, with the tasks below it, under another task, or to the top " +
-			"of the tree without a parent, and answer with it as written. Its id stays.",
+		description: "Propose moving a task, with the tasks below it, under another task, or " +
+			"to the top of the tree without a parent. Its id stays." + proposedNote,
 		schema: `{
   "type": "object",
   "properties": {
-    "id": {"type": "string", "description": "The id of the task to move."},
-    "parent": {"type": "string", "description": "The id of the task to move it under; omit for the top of the tree."}
+    "id": {"type": "string", "description": "The id or ref of the task to move."},
+    "parent": {"type": "string", "description": "The id or ref of the task to move it under; omit for the top of the tree."}
   },
   "required": ["id"],
   "additionalProperties": false
@@ -280,12 +435,20 @@ func moveTaskTool(service *task.Service, spaceID string) apogee.Tool {
 			if err := requireText("id", args.ID); err != nil {
 				return nil, err
 			}
-
-			moved, err := service.Move(ctx, spaceID, aiActor, args.ID, args.Parent)
+			id, seenParent, err := p.parentAsSeen(ctx, args.ID)
 			if err != nil {
 				return nil, err
 			}
-			return taskFrom(moved), nil
+			parent, err := p.taskID(ctx, args.Parent)
+			if err != nil {
+				return nil, err
+			}
+
+			number, err := p.draft.Move(id, seenParent, parent)
+			if err != nil {
+				return nil, err
+			}
+			return proposedResult{Proposed: number}, nil
 		},
 	}
 }
@@ -301,61 +464,74 @@ type dependencyArgs struct {
 const dependencySchema = `{
   "type": "object",
   "properties": {
-    "id": {"type": "string", "description": "The id of the task that depends."},
-    "dep": {"type": "string", "description": "The id of the task it depends on."}
+    "id": {"type": "string", "description": "The id or ref of the task that depends."},
+    "dep": {"type": "string", "description": "The id or ref of the task it depends on."}
   },
   "required": ["id", "dep"],
   "additionalProperties": false
 }`
 
-// addDependencyTool returns add_dependency, which makes a task wait for
-// another.
-func addDependencyTool(service *task.Service, spaceID string) apogee.Tool {
+// dependencyIDs returns the ids to record for the task and the dependency
+// args name, as taskID returns them. It fails with an invalid-arguments error
+// when either is blank, and as taskID does.
+func (p proposer) dependencyIDs(ctx context.Context, args dependencyArgs) (string, string, error) {
+	if err := errors.Join(requireText("id", args.ID), requireText("dep", args.Dep)); err != nil {
+		return "", "", err
+	}
+	id, err := p.taskID(ctx, args.ID)
+	if err != nil {
+		return "", "", err
+	}
+	dep, err := p.taskID(ctx, args.Dep)
+	if err != nil {
+		return "", "", err
+	}
+	return id, dep, nil
+}
+
+// addDependencyTool returns add_dependency, which proposes making a task wait
+// for another.
+func addDependencyTool(p proposer) apogee.Tool {
 	return writeTool[dependencyArgs]{
 		name: addDependencyName,
-		description: "Make a task depend on another, so it is not ready until that one is " +
-			"closed, and answer with it as written.",
+		description: "Propose making a task depend on another, so it is not ready until that " +
+			"one is closed." + proposedNote,
 		schema: dependencySchema,
 		apply: func(ctx context.Context, args dependencyArgs) (any, error) {
-			if err := errors.Join(requireText("id", args.ID), requireText("dep", args.Dep)); err != nil {
-				return nil, err
-			}
-
-			written, err := service.AddDependency(ctx, spaceID, aiActor, args.ID, args.Dep)
+			id, dep, err := p.dependencyIDs(ctx, args)
 			if err != nil {
 				return nil, err
 			}
-			return taskFrom(written), nil
+
+			number, err := p.draft.AddDependency(id, dep)
+			if err != nil {
+				return nil, err
+			}
+			return proposedResult{Proposed: number}, nil
 		},
 	}
 }
 
-// removeDependencyTool returns remove_dependency, which removes one of a
-// task's dependencies.
-func removeDependencyTool(service *task.Service, spaceID string) apogee.Tool {
+// removeDependencyTool returns remove_dependency, which proposes removing one
+// of a task's dependencies.
+func removeDependencyTool(p proposer) apogee.Tool {
 	return writeTool[dependencyArgs]{
 		name:        removeDependencyName,
-		description: "Remove a task's dependency on another and answer with it as written.",
+		description: "Propose removing a task's dependency on another." + proposedNote,
 		schema:      dependencySchema,
 		apply: func(ctx context.Context, args dependencyArgs) (any, error) {
-			if err := errors.Join(requireText("id", args.ID), requireText("dep", args.Dep)); err != nil {
-				return nil, err
-			}
-
-			written, err := service.RemoveDependency(ctx, spaceID, aiActor, args.ID, args.Dep)
+			id, dep, err := p.dependencyIDs(ctx, args)
 			if err != nil {
 				return nil, err
 			}
-			return taskFrom(written), nil
+
+			number, err := p.draft.RemoveDependency(id, dep)
+			if err != nil {
+				return nil, err
+			}
+			return proposedResult{Proposed: number}, nil
 		},
 	}
-}
-
-// closeResult is what complete_task and drop_task answer with: the closed
-// task and the ids of the tasks the close made ready to work on.
-type closeResult struct {
-	Task      taskResult `json:"task"`
-	MadeReady []string   `json:"made_ready"`
 }
 
 // idArgs are the arguments of a tool that takes nothing but a task id.
@@ -363,12 +539,12 @@ type idArgs struct {
 	ID string `json:"id"`
 }
 
-// completeTaskTool returns complete_task, which closes a task as done.
-func completeTaskTool(service *task.Service, spaceID string) apogee.Tool {
+// completeTaskTool returns complete_task, which proposes closing a task as
+// done.
+func completeTaskTool(p proposer) apogee.Tool {
 	return writeTool[idArgs]{
-		name: completeTaskName,
-		description: "Close a task as done. Answer with it as written and the ids of the " +
-			"tasks this made ready to work on.",
+		name:        completeTaskName,
+		description: "Propose closing a task as done." + proposedNote,
 		schema: `{
   "type": "object",
   "properties": {
@@ -381,12 +557,16 @@ func completeTaskTool(service *task.Service, spaceID string) apogee.Tool {
 			if err := requireText("id", args.ID); err != nil {
 				return nil, err
 			}
-
-			closed, madeReady, err := service.Complete(ctx, spaceID, aiActor, args.ID)
+			id, seenStatus, err := p.statusAsSeen(ctx, args.ID)
 			if err != nil {
 				return nil, err
 			}
-			return closeResult{Task: taskFrom(closed), MadeReady: madeReady}, nil
+
+			number, err := p.draft.Complete(id, seenStatus)
+			if err != nil {
+				return nil, err
+			}
+			return proposedResult{Proposed: number}, nil
 		},
 	}
 }
@@ -397,12 +577,12 @@ type dropArgs struct {
 	Reason string `json:"reason"`
 }
 
-// dropTaskTool returns drop_task, which closes a task as abandoned.
-func dropTaskTool(service *task.Service, spaceID string) apogee.Tool {
+// dropTaskTool returns drop_task, which proposes closing a task as abandoned.
+func dropTaskTool(p proposer) apogee.Tool {
 	return writeTool[dropArgs]{
 		name: dropTaskName,
-		description: "Close a task as dropped, work that will not be done. Answer with it as " +
-			"written and the ids of the tasks this made ready to work on.",
+		description: "Propose closing a task as dropped, work that will not be done." +
+			proposedNote,
 		schema: `{
   "type": "object",
   "properties": {
@@ -416,12 +596,16 @@ func dropTaskTool(service *task.Service, spaceID string) apogee.Tool {
 			if err := requireText("id", args.ID); err != nil {
 				return nil, err
 			}
-
-			closed, madeReady, err := service.Drop(ctx, spaceID, aiActor, args.ID, args.Reason)
+			id, seenStatus, err := p.statusAsSeen(ctx, args.ID)
 			if err != nil {
 				return nil, err
 			}
-			return closeResult{Task: taskFrom(closed), MadeReady: madeReady}, nil
+
+			number, err := p.draft.Drop(id, seenStatus, args.Reason)
+			if err != nil {
+				return nil, err
+			}
+			return proposedResult{Proposed: number}, nil
 		},
 	}
 }
@@ -432,11 +616,12 @@ type reopenArgs struct {
 	Reason string `json:"reason"`
 }
 
-// reopenTaskTool returns reopen_task, which opens a closed task again.
-func reopenTaskTool(service *task.Service, spaceID string) apogee.Tool {
+// reopenTaskTool returns reopen_task, which proposes opening a closed task
+// again.
+func reopenTaskTool(p proposer) apogee.Tool {
 	return writeTool[reopenArgs]{
 		name:        reopenTaskName,
-		description: "Open a closed task again, logging why, and answer with it as written.",
+		description: "Propose opening a closed task again, logging why." + proposedNote,
 		schema: `{
   "type": "object",
   "properties": {
@@ -450,12 +635,16 @@ func reopenTaskTool(service *task.Service, spaceID string) apogee.Tool {
 			if err := errors.Join(requireText("id", args.ID), requireText("reason", args.Reason)); err != nil {
 				return nil, err
 			}
-
-			reopened, err := service.Reopen(ctx, spaceID, aiActor, args.ID, args.Reason)
+			id, seenStatus, err := p.statusAsSeen(ctx, args.ID)
 			if err != nil {
 				return nil, err
 			}
-			return taskFrom(reopened), nil
+
+			number, err := p.draft.Reopen(id, seenStatus, args.Reason)
+			if err != nil {
+				return nil, err
+			}
+			return proposedResult{Proposed: number}, nil
 		},
 	}
 }
@@ -466,16 +655,17 @@ type logArgs struct {
 	Text string `json:"text"`
 }
 
-// addLogEntryTool returns add_log_entry, which appends to a task's Log.
-func addLogEntryTool(service *task.Service, spaceID string) apogee.Tool {
+// addLogEntryTool returns add_log_entry, which proposes appending to a task's
+// Log.
+func addLogEntryTool(p proposer) apogee.Tool {
 	return writeTool[logArgs]{
 		name: addLogEntryName,
-		description: "Append a dated entry to a task's Log, its record of progress, and " +
-			"answer with the task as written.",
+		description: "Propose appending a dated entry to a task's Log, its record of " +
+			"progress." + proposedNote,
 		schema: `{
   "type": "object",
   "properties": {
-    "id": {"type": "string", "description": "The id of the task to log on."},
+    "id": {"type": "string", "description": "The id or ref of the task to log on."},
     "text": {"type": "string", "description": "The entry's text."}
   },
   "required": ["id", "text"],
@@ -485,12 +675,16 @@ func addLogEntryTool(service *task.Service, spaceID string) apogee.Tool {
 			if err := errors.Join(requireText("id", args.ID), requireText("text", args.Text)); err != nil {
 				return nil, err
 			}
-
-			written, err := service.AddLogEntry(ctx, spaceID, aiActor, args.ID, args.Text)
+			id, err := p.taskID(ctx, args.ID)
 			if err != nil {
 				return nil, err
 			}
-			return taskFrom(written), nil
+
+			number, err := p.draft.Log(id, args.Text)
+			if err != nil {
+				return nil, err
+			}
+			return proposedResult{Proposed: number}, nil
 		},
 	}
 }

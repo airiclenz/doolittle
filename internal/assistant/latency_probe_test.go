@@ -10,6 +10,7 @@ import (
 
 	"github.com/airiclenz/doolittle/internal/assistant"
 	"github.com/airiclenz/doolittle/internal/config"
+	"github.com/airiclenz/doolittle/internal/proposal"
 	"github.com/airiclenz/doolittle/internal/space"
 	"github.com/airiclenz/doolittle/internal/task"
 	"github.com/airiclenz/doolittle/internal/tasktools"
@@ -78,12 +79,14 @@ func TestLatencyProbe(t *testing.T) {
 	runProbeJob(t, ai, assistant.KindPlan, "high", probePlanInput)
 }
 
-// runProbeJob runs one job of kind on ai and logs its timings. A job that fails is reported
-// as a test error.
+// runProbeJob runs one job of kind on ai, with a proposal draft in its context so the job
+// gets its write tools as it would in the hub, and logs its timings. A job that fails is
+// reported as a test error.
 func runProbeJob(t *testing.T, ai *assistant.Assistant, kind assistant.Kind, effort, input string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), probeJobTimeout)
+	timed, cancel := context.WithTimeout(context.Background(), probeJobTimeout)
 	defer cancel()
+	ctx := proposal.WithDraft(timed, proposal.NewDraft(probeSpaceID))
 	var firstAnswer firstTime
 	started := time.Now()
 

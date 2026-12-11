@@ -339,8 +339,10 @@ func (a *Assistant) runWithTools(ctx context.Context, job Job) (Result, error) {
 }
 
 // refuseWrites is the default Approver: it denies every tool call that needs approval, which
-// in Ask-Before mode is every write. It gives no reason, so the model reads apogee's own
-// fixed denial text.
+// in Ask-Before mode is every call of a tool that is not read-only. No task tool asks for
+// approval now, since the write tools only record proposed changes the user accepts later;
+// it stays as the safety default for any tool that would write. It gives no reason, so the
+// model reads apogee's own fixed denial text.
 type refuseWrites struct{}
 
 // Approve denies the call.

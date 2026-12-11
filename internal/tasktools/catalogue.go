@@ -8,6 +8,7 @@ import (
 	"github.com/airiclenz/apogee"
 
 	"github.com/airiclenz/doolittle/internal/assistant"
+	"github.com/airiclenz/doolittle/internal/proposal"
 	"github.com/airiclenz/doolittle/internal/space"
 	"github.com/airiclenz/doolittle/internal/task"
 )
@@ -31,18 +32,27 @@ var catalogue = []string{
 	addLogEntryName,
 }
 
-// kindTools names the tools each job kind gets, in catalogue order. Every kind
-// gets the whole catalogue until the capture, triage and plan features narrow
-// their own sets.
+// kindTools names the tools each job kind gets, in catalogue order: capture
+// files new tasks, triage sorts the inbox's open tasks without creating any,
+// and plan gets the whole catalogue.
 var kindTools = map[assistant.Kind][]string{
-	assistant.KindCapture: catalogue,
-	assistant.KindTriage:  catalogue,
-	assistant.KindPlan:    catalogue,
+	assistant.KindCapture: {
+		getTaskName, searchTasksName, listProjectsName,
+		createTaskName, updateTaskName, moveTaskName,
+	},
+	assistant.KindTriage: {
+		getTaskName, taskTreeName, searchTasksName, listProjectsName,
+		updateTaskName, moveTaskName,
+	},
+	assistant.KindPlan: catalogue,
 }
 
 // Source returns the assistant.ToolSource that gives each job the tools its
-// kind gets, bound to the job's space and acting through service. Each call
-// builds a fresh registry and keeps nothing of ctx past its return.
+// kind gets, bound to the job's space and reading through service. A job whose
+// ctx carries a proposal.Draft gets the write tools of its kind, which record
+// into that draft; any other job gets the read tools of its kind only. Each
+// call builds a fresh registry and keeps nothing of ctx but the draft past its
+// return.
 //
 // It fails for a kind it has no tools for, and with the Service's error, one
 // wrapping task.ErrUnknownSpace, for an unknown space.
@@ -58,8 +68,12 @@ func Source(service *task.Service) assistant.ToolSource {
 			return nil, err
 		}
 
+		tools := ReadTools(service, spaceID)
+		if draft, hasDraft := proposal.DraftFrom(ctx); hasDraft {
+			tools = slices.Concat(tools, WriteTools(service, spaceID, draft))
+		}
 		every := apogee.NewToolRegistry()
-		for _, tool := range slices.Concat(ReadTools(service, spaceID), WriteTools(service, spaceID)) {
+		for _, tool := range tools {
 			if err := every.Register(tool); err != nil {
 				return nil, fmt.Errorf("register tool %s: %w", tool.Name(), err)
 			}

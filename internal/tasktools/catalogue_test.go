@@ -7,8 +7,11 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/airiclenz/apogee"
+
 	"github.com/airiclenz/doolittle/internal/assistant"
 	"github.com/airiclenz/doolittle/internal/fakellm"
+	"github.com/airiclenz/doolittle/internal/proposal"
 	"github.com/airiclenz/doolittle/internal/task"
 )
 
@@ -22,13 +25,14 @@ var wantCatalogue = []string{
 	"complete_task", "drop_task", "reopen_task", "add_log_entry",
 }
 
+// wantTriageTools is the tool menu of a triage job that records a proposal.
+var wantTriageTools = []string{
+	"get_task", "task_tree", "search_tasks", "list_projects", "update_task", "move_task",
+}
+
 // chatRequest is the part of a chat request body the integration test reads:
-// the tools it offers and its messages.
+// the tools it offers.
 type chatRequest struct {
-	Messages []struct {
-		Role    string `json:"role"`
-		Content string `json:"content"`
-	} `json:"messages"`
 	Tools []struct {
 		Function struct {
 			Name string `json:"name"`
@@ -36,59 +40,69 @@ type chatRequest struct {
 	} `json:"tools"`
 }
 
-// countTasks returns how many tasks the test space holds, closed ones
-// included.
-func countTasks(t *testing.T, service *task.Service) int {
-	t.Helper()
-	nodes, err := service.Tree(context.Background(), testSpaceID, true)
-	if err != nil {
-		t.Fatalf("Tree() = %v", err)
+// toolNames returns the names of the tools registry holds, in its order.
+func toolNames(registry *apogee.ToolRegistry) []string {
+	names := make([]string, 0, len(registry.All()))
+	for _, tool := range registry.All() {
+		names = append(names, tool.Name())
 	}
-	count := 0
-	for len(nodes) > 0 {
-		count++
-		nodes = append(nodes[1:], nodes[0].Children...)
-	}
-	return count
+	return names
 }
 
-// isDenied reports whether a request after the first carries apogee's denial
-// of a tool call as a tool result.
-func isDenied(t *testing.T, requests []json.RawMessage) bool {
-	t.Helper()
-	for _, raw := range requests[1:] {
-		var request chatRequest
-		if err := json.Unmarshal(raw, &request); err != nil {
-			t.Fatalf("decode request: %v", err)
-		}
-		for _, message := range request.Messages {
-			if message.Role == "tool" && message.Content == "tool call denied by approver" {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func TestSource_EveryKind_GetsTheWholeCatalogue(t *testing.T) {
+func TestSource_KindWithDraft_GetsItsTools(t *testing.T) {
 	t.Parallel()
 	service := newService(t)
-	kinds := []assistant.Kind{assistant.KindCapture, assistant.KindTriage, assistant.KindPlan}
-	for _, kind := range kinds {
-		t.Run(string(kind), func(t *testing.T) {
+	tests := []struct {
+		kind      assistant.Kind
+		wantNames []string
+	}{
+		{assistant.KindCapture, []string{
+			"get_task", "search_tasks", "list_projects", "create_task", "update_task", "move_task",
+		}},
+		{assistant.KindTriage, wantTriageTools},
+		{assistant.KindPlan, wantCatalogue},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.kind), func(t *testing.T) {
 			t.Parallel()
+			ctx := proposal.WithDraft(context.Background(), proposal.NewDraft(testSpaceID))
 
-			registry, err := Source(service)(context.Background(), kind, testSpaceID)
+			registry, err := Source(service)(ctx, tt.kind, testSpaceID)
 
 			if err != nil {
 				t.Fatalf("Source() error = %v", err)
 			}
-			names := make([]string, 0, len(wantCatalogue))
-			for _, tool := range registry.All() {
-				names = append(names, tool.Name())
+			if names := toolNames(registry); !slices.Equal(names, tt.wantNames) {
+				t.Errorf("names = %v, want %v", names, tt.wantNames)
 			}
-			if !slices.Equal(names, wantCatalogue) {
-				t.Errorf("names = %v, want %v", names, wantCatalogue)
+		})
+	}
+}
+
+func TestSource_NoDraft_GetsReadToolsOnly(t *testing.T) {
+	t.Parallel()
+	service := newService(t)
+	tests := []struct {
+		kind      assistant.Kind
+		wantNames []string
+	}{
+		{assistant.KindCapture, []string{"get_task", "search_tasks", "list_projects"}},
+		{assistant.KindTriage, []string{"get_task", "task_tree", "search_tasks", "list_projects"}},
+		{assistant.KindPlan, []string{
+			"get_task", "task_tree", "ready_tasks", "search_tasks", "list_projects",
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.kind), func(t *testing.T) {
+			t.Parallel()
+
+			registry, err := Source(service)(context.Background(), tt.kind, testSpaceID)
+
+			if err != nil {
+				t.Fatalf("Source() error = %v", err)
+			}
+			if names := toolNames(registry); !slices.Equal(names, tt.wantNames) {
+				t.Errorf("names = %v, want %v", names, tt.wantNames)
 			}
 		})
 	}
@@ -116,16 +130,18 @@ func TestSource_UnknownKind_Fails(t *testing.T) {
 	}
 }
 
-func TestSource_AssistantJob_OffersTheCatalogueAndRefusesWrites(t *testing.T) {
+func TestSource_ProposingJob_UpdateBecomesAProposalTheUserAccepts(t *testing.T) {
 	t.Parallel()
 	service := newService(t)
+	current := createTask(t, service, task.NewTask{Title: "Buy milk"})
 	server := fakellm.New(
 		t,
 		testModel,
-		fakellm.Turn{ToolCalls: []fakellm.ToolCall{
-			{Name: createTaskName, Arguments: `{"title": "Buy oat milk"}`},
-		}},
-		fakellm.Turn{Text: "I could not add it."},
+		fakellm.Turn{ToolCalls: []fakellm.ToolCall{{
+			Name:      updateTaskName,
+			Arguments: `{"id": "` + current.ID + `", "title": {"seen": "Buy milk", "new": "Buy oat milk"}}`,
+		}}},
+		fakellm.Turn{Text: "I proposed a clearer title."},
 	)
 	ai, err := assistant.New(assistant.Config{
 		Endpoint: server.URL(),
@@ -136,36 +152,40 @@ func TestSource_AssistantJob_OffersTheCatalogueAndRefusesWrites(t *testing.T) {
 		t.Fatalf("New() = %v", err)
 	}
 	t.Cleanup(ai.Close)
-	before := countTasks(t, service)
+	proposals := proposal.NewStore(nil)
+	runner := proposal.Runner{Assistant: ai, Store: proposals}
 
-	_, err = ai.Run(context.Background(), assistant.Job{
-		Kind:    assistant.KindCapture,
+	stored, isStored, err := runner.Propose(context.Background(), assistant.Job{
+		Kind:    assistant.KindTriage,
 		SpaceID: testSpaceID,
-		Input:   "Buy oat milk",
+		Input:   "Sort the inbox.",
 	})
 
-	if err != nil {
-		t.Fatalf("Run() = %v", err)
+	if err != nil || !isStored {
+		t.Fatalf("Propose() = %v, %v, want a stored proposal", isStored, err)
 	}
-	requests := server.Requests()
-	if len(requests) == 0 {
-		t.Fatal("the server saw no request")
+	if got := readTask(t, service, current.ID).Title; got != "Buy milk" {
+		t.Errorf("title before the accept = %q, want it unchanged", got)
 	}
 	var first chatRequest
-	if err := json.Unmarshal(requests[0], &first); err != nil {
+	if err := json.Unmarshal(server.Requests()[0], &first); err != nil {
 		t.Fatalf("decode request: %v", err)
 	}
 	names := make([]string, 0, len(first.Tools))
 	for _, tool := range first.Tools {
 		names = append(names, tool.Function.Name)
 	}
-	if !slices.Equal(names, wantCatalogue) {
-		t.Errorf("tool menu = %v, want %v", names, wantCatalogue)
+	if !slices.Equal(names, wantTriageTools) {
+		t.Errorf("tool menu = %v, want %v", names, wantTriageTools)
 	}
-	if !isDenied(t, requests) {
-		t.Error("no request carries the Approver's denial of create_task")
+	accepted, err := proposals.Accept(context.Background(), service, stored.ID, testActor, []int{1})
+	if err != nil {
+		t.Fatalf("Accept() = %v", err)
 	}
-	if after := countTasks(t, service); after != before {
-		t.Errorf("the space holds %d tasks after the job, want %d", after, before)
+	if state := accepted.Changes[0].Outcome.State; state != proposal.StateApplied {
+		t.Errorf("change state = %s, want applied", state)
+	}
+	if got := readTask(t, service, current.ID).Title; got != "Buy oat milk" {
+		t.Errorf("title after the accept = %q, want Buy oat milk", got)
 	}
 }

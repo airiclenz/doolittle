@@ -107,7 +107,9 @@ this Note when a check finds a difference.
     Ask-Before up, and is the only kind Plan mode runs. With no Approver a gated call is
     refused. Auto needs a non-nil `Config.Confiner`, else `New` fails with
     `ErrAutoUnavailable`; only Auto with `Unconfined: true` runs a custom write tool unasked.
-    This fits "the AI proposes, you decide": the Approver is where a proposal reaches the user.
+    "The AI proposes, you decide" does not go through the Approver: the hub's task write
+    tools declare `ReadOnly()` and record their changes into a proposal the user accepts in
+    the hub, so no call of theirs asks it.
   - **Streaming.** `Config.Events` (required) is an `EventSink` with one method
     `Emit(Event)`; `TokenEvent.Text` carries the answer as it streams, beside
     `ReasoningEvent`, `ToolCallEvent`, `ToolResultEvent`, `ApprovalEvent` and more. The set
