@@ -34,7 +34,10 @@ No capcom, no apogee, no task data yet.
 - 3: recast (listen addresses logged by item 2 only; README.md status and Roadmap lines reworded); guards folded (build to /dev/null; `-config` default resolved lazily).
 - 3 (re-check): guards folded (bind-failure, SIGTERM and debug-level log tests; README rule replaces the two-site list, covering README.md:109 too).
 
-## 1. Config package: load and validate the hub configuration
+## 1. Config package: load and validate the hub configuration — ✅ DONE (2026-12-11)
+
+NOTES (2026-12-11): exported constant `DefaultLogLevel` ("info") beyond the plan's listed exports, so callers and tests share the default instead of repeating the literal.
+NOTES (2026-12-11): unspecified-host check strips the IPv6 zone before unmapping (`addr.WithZone("").Unmap().IsUnspecified()`), so a zoned `[::%lo]:8080` is rejected too; TestLoad gains a case for it (verifier FIX).
 
 **What:**
 **Goal:** package `internal/config` loads a YAML file into a `Config` value, rejects unknown keys, and validates listen addresses and log level as the ratified binding call says; invalid input yields an error naming the offending key and value.
