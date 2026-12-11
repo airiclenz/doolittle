@@ -1,6 +1,6 @@
 ---
 title: Define the personal data repository layout and its creation on first run
-status: open
+status: parked
 type: task
 priority: 2
 labels: [data-repo]
@@ -19,3 +19,4 @@ The dedicated repository from the Note `d14-personal-data-repo`. Its layout depe
 - 2026-12-10 Airic Lenz: From verify-capcom-noncode-repo (2026-12-10): capcom init --merge-driver writes .gitattributes, but each clone must also set merge.capcom-log.name and merge.capcom-log.driver in its own git config (not versioned), so first-run creation and every device's clone must do it. Two devices changing the same header field still conflict; only Log entries merge automatically. The index lives in .git/capcom/index.db; no .gitignore needed; no AGENTS.md needed.
 - 2026-12-10 Airic Lenz: Q15 decided (Note d19-spaces-single-user): the layout is one space = one capcom git repository; the hub config lists spaces and the first run creates the single one. Every operation names a space and an actor.
 - 2026-12-10 Airic Lenz: Q8 decided (Note d20-personal-concepts-mapping): first run also writes the status set open, active, waiting, someday, done, dropped into config.yaml and creates the standing Issue inbox.
+- 2026-12-10 Airic Lenz: Parked until capcom's next tagged release after 0.18.0: first-run creation needs store.Init, which is only in untagged commit 95f4bf2 (Note d17-capcom-public-api). Owner decision 2026-12-10.
