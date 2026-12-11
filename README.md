@@ -2,8 +2,9 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> **Status: design stage.** There is no code to install or run yet. This README describes
-> what doolittle is meant to become. The design is still open, and most of it may change.
+> **Status: early development.** A hub skeleton exists, but no task features yet, so there
+> is nothing to install or use. This README describes what doolittle is meant to become.
+> The design is still open, and most of it may change.
 
 **A task manager with an AI that does the legwork, and data that stays yours.**
 
@@ -78,7 +79,8 @@ Desktop app          Mobile app (later)        Other agents
 
 ## Roadmap
 
-Nothing is built yet. The work is planned in phases:
+A hub skeleton exists: it loads its configuration, binds the configured addresses and
+answers a health check. No task features are built yet. The work is planned in phases:
 
 | Phase | Content |
 |-------|---------|
@@ -106,8 +108,8 @@ Some basic choices are still open. Among them:
 
 ## Contributing
 
-The project is at the design stage, so the most useful contribution now is a thought on the
-design. Open an issue on GitHub.
+The project is at an early stage: a hub skeleton exists, but no task features yet. The most
+useful contribution now is a thought on the design. Open an issue on GitHub.
 
 The development work is tracked with capcom inside this repository: the issues are in
 `.capcom/issues/`, and the design decisions and notes in `.capcom/knowledge/`. With

@@ -75,7 +75,10 @@ NOTES (2026-12-11): added TestRunNoAddresses (Run rejects an empty address list)
 **Acceptance:** `go vet ./internal/server/ && go test -race ./internal/server/`
 **Commit:** `feat(server): bind configured addresses and serve a health endpoint`
 
-## 3. Hub command: wire config, logger and server
+## 3. Hub command: wire config, logger and server — ✅ DONE (2026-12-11)
+
+NOTES (2026-12-11): beyond the plan, `-h` exits 0 (as flag.ExitOnError does) and a positional argument is a usage error (exit 2), so `doolittle hub.yaml` cannot silently fall back to the default path; TestRunBadFlag covers unknown flag, missing flag value and positional argument.
+NOTES (2026-12-11): the log level is mapped with slog.Level.UnmarshalText rather than a second allow-list, so config.validLogLevels stays the one list; TestRunSigterm is deliberately not parallel because it signals the whole test process.
 
 **What:**
 Recast at the regression check (2026-12-10).
