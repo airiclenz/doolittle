@@ -14,7 +14,7 @@ row. Checked against capcom 0.18.0 (`docs/site/reference/file-format.md` and
 |-------|-----------|-------|
 | id | the Issue id (file name) | See "Ids" below. Internal; the UI shows the title. |
 | title | header `title` | Required. Editing it never changes the id. |
-| notes | the Issue body (markdown) | Free text. capcom's `## Why` and `## Acceptance` sections are not used. |
+| notes | the Issue body (markdown) without its `## Log` section, trimmed of leading and trailing blank lines | Free text. capcom's `## Why` and `## Acceptance` sections are not used. The Log section (from the first `## Log` line outside a fenced code block to the next level-one or level-two heading) is never shown or edited as notes. |
 | status | header `status` | Statuses come from the data repository's `config.yaml`; behaviour reads only the category (`todo`, `doing`, `waiting`, `done`, `dropped`). The set and the meaning of inbox and someday are `d20-personal-concepts-mapping`'s. |
 | priority | header `priority` | 0 (most urgent) to 4, default 2. The words the UI shows for each level are the frontend's choice. |
 | labels | header `labels` | Free tags. `project` is reserved (`d20-personal-concepts-mapping`). |

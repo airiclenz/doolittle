@@ -134,7 +134,17 @@ The package doc and `run`'s doc comment (`cmd/doolittle/main.go:1-11`, `:47-51`)
 **Commit:** `feat(hub): open or create the configured spaces on start`
 Depends on items 1 and 2.
 
-## 4. Task core: the model, actors and reads
+## 4. Task core: the model, actors and reads — ✅ DONE (2026-12-11)
+
+NOTES (2026-12-11): consequential edit — .capcom/knowledge/product/task-model.md: made necessary by Task.Notes excluding the Log section and trimming blank lines (the regression guard supersedes the Note's "notes | the Issue body" row)
+
+NOTES (2026-12-11): Task and Node embed Summary instead of repeating its fields; field access (task.ID, node.Title) is as the plan lists it, only composite literals nest
+
+NOTES (2026-12-11): Actor.Validate also refuses an undeclared Kind (the zero Kind included) with ErrInvalid; ActorKind is a string type whose values are the author texts
+
+NOTES (2026-12-11): mapStoreError also maps store.ErrExists to ErrRefused so no store sentinel but ErrConflict (item 6) escapes unmapped; mapped errors read as capcom's message and unwrap to both the task sentinel and the cause; other errors (context cancellation) pass through unchanged
+
+NOTES (2026-12-11): the Log split and the fenced-code-block rule are ported from capcom's internal/issue SplitLog and internal/rawfm ClosedCodeLines into task.go (splitLog, notesOf), since capcom's internal packages cannot be imported; item 6 can reuse splitLog
 
 **What:**
 Recast at the regression check (2026-12-11).
