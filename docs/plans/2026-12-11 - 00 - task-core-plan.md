@@ -260,7 +260,11 @@ Instead of "(self, cycle, missing) maps to ErrRefused": self and cycle → `ErrR
 **Commit:** `feat(task): move and remove tasks and edit dependencies`
 Depends on item 7.
 
-## 9. Time fields: parse and validate due, start and recur
+## 9. Time fields: parse and validate due, start and recur — ✅ DONE (2026-12-11)
+
+NOTES (2026-12-11): every refusal wraps a new sentinel `timefield.ErrInvalid` (the plan names none) so item 10 can map it with errors.Is; a date-time without an offset gets its own message naming the missing offset.
+NOTES (2026-12-11): ParseRule takes part names and FREQ values in upper case only (RFC 5545 matches them case-insensitively), refuses a part with an empty value or a trailing `;`, and refuses an `RRULE:` prefix in any case; Moment.Equal is IsDate plus time.Equal (a date is its UTC midnight), so a date never equals a date-time.
+NOTES (2026-12-11): the 1 KiB limit is an unexported constant `maxValueBytes = 1024` mirroring capcom's internal `issue.MaxExtValueBytes`, which Go forbids importing.
 
 **What:**
 **Goal:** package `internal/timefield` parses and formats the `due`/`start` and `recur` values per the ratified time-field call, refusing everything else.
