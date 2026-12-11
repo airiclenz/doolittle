@@ -18,9 +18,11 @@ Shape (transport decided in Note `d24-event-stream-sse`):
 - `GET /events`, Server-Sent Events: one-way, plain HTTP, built-in reconnect with
   `Last-Event-ID`. Writes stay on REST (`rest-api`).
 - Named event types, so later issues add their own (`reminder-scheduler` delivers reminders here):
-  - `task`: space, task id, kind (`created`, `updated`, `closed`, `reopened`, `logged`),
-    new etag, names of the changed fields, actor.
-  - `proposal`: space, proposal id, kind (`created`, `accepted`, `rejected`, `stale`).
+  - `task`: space, task id, kind (`created`, `updated`, `closed`, `reopened`, `logged`,
+    `removed`), new etag, names of the changed fields, actor. A move is `updated` with field
+    `parent`, a dependency edit `updated` with field `deps`; `removed` carries no etag.
+  - `proposal`: space, proposal id, kind (`created`, `accepted`, `rejected`, `dropped` when the
+    pending cap pushes it out). A stale change shows in the `accepted` event's outcomes.
   - `resync`: the hub cannot say what changed (events lost, buffer overrun, hub restarted,
     or a change made outside the hub); the client reloads what it shows.
 - Every event has an id that increases for the hub's lifetime. The hub keeps a bounded buffer
@@ -35,8 +37,8 @@ until reloaded, and every edit from a stale view ends in a D23 conflict the user
 ## Acceptance
 
 - Every successful write through the task core (create, update, complete, drop, reopen, log
-  entry, area and project writes) and every proposal created, accepted, rejected or marked
-  stale sends exactly one event to every connected client, after the write is committed.
+  entry, move, remove, dependency edits, area and project writes) and every proposal created,
+  accepted, rejected or dropped sends exactly one event to every connected client, after the write is committed.
 - A failed or conflicting write sends nothing.
 - A `task` event carries enough to refresh a stale view without guessing: space, id, new etag,
   changed field names, actor.
@@ -55,3 +57,4 @@ until reloaded, and every edit from a stale view ends in a D23 conflict the user
 - 2026-12-10 Airic Lenz: Q13 decided (Note d23-concurrent-edits): push every change after its commit; clients' edits are per-field compare-and-set, so the stream need not be perfect but should carry enough (id, etag, changed fields) to refresh stale views.
 - 2026-12-11 Airic Lenz: Acceptance drafted. Open for the owner: SSE (proposed: push-only, writes go over REST, reconnect built in) or WebSocket (two-way, needs its own reconnect and replay).
 - 2026-12-11 Airic Lenz: Owner chose SSE (Note d24-event-stream-sse).
+- 2026-12-11 Airic Lenz: Owner, 2026-12-11: proposal events now (created/accepted/rejected/dropped); move and dependency edits are 'updated', Remove is 'removed'.
